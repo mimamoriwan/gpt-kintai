@@ -37,6 +37,7 @@ vi.mock("./auth", () => ({
 
 vi.mock("./features/business/api", () => ({ businessFeatureAvailable: true }));
 vi.mock("./features/business/BusinessPage", () => ({ default: () => null }));
+vi.mock("./features/business/BusinessRetrospectivePage", () => ({ BusinessRetrospectivePage: () => <h2>期間集計の内容</h2> }));
 vi.mock("./components/AppUpdateNotice", () => ({ AppUpdateNotice: () => null }));
 vi.mock("./services/accountManagement", () => ({ getAccountManagement: vi.fn(async () => ({ canManage: authState.canManageAccounts })) }));
 vi.mock("./pages/AccountManagementPage", () => ({ AccountManagementPage: () => <h1>ログイン管理画面の内容</h1> }));
@@ -80,16 +81,31 @@ vi.mock("./components/PresidentInstructions", () => ({
   InstructionShortcut: () => null
 }));
 
-vi.mock("./pages/HomePage", () => ({ HomePage: ({ onSection, onAnnouncements, homeVisit }: { onSection: (section: string) => void; onAnnouncements: () => void; homeVisit: number }) => <>
+vi.mock("./pages/HomePage", () => ({ HomePage: ({ onSection, onAnnouncements, homeVisit, onCalendarReport, initialCalendarDate }: {
+  onSection: (section: string) => void;
+  onAnnouncements: () => void;
+  homeVisit: number;
+  onCalendarReport: (report: DailyReport) => void;
+  initialCalendarDate?: string;
+}) => <>
   <h1>ホーム画面の内容</h1><output aria-label="ホーム表示回数">{homeVisit}</output>
   <button onClick={() => onSection("updates")}>ホームアイコン：更新情報</button>
   <button onClick={onAnnouncements}>ホームアイコン：お知らせ</button>
+  {authState.reports.map((report) => <button key={report.id} onClick={() => onCalendarReport(report)}>{report.reportDate}の日報を確認</button>)}
+  {initialCalendarDate && <output aria-label="カレンダーの選択日">{initialCalendarDate}</output>}
 </> }));
 vi.mock("./pages/UpdatesPage", () => ({ UpdatesPage: () => <h1>更新履歴の内容</h1> }));
 vi.mock("./pages/LoginPage", () => ({ LoginPage: () => null }));
 vi.mock("./pages/AuthRecoveryPage", () => ({ AuthRecoveryPage: () => null }));
 vi.mock("./pages/InitialPasswordChangePage", () => ({ InitialPasswordChangePage: () => null }));
-vi.mock("./pages/ReportPage", () => ({ ReportPage: ({ initialDate }: { initialDate?: string }) => <output aria-label="追加先の日報日付">{initialDate}</output> }));
+vi.mock("./pages/ReportPage", () => ({ ReportPage: ({ initialDate, reviewFromCalendar, onDone }: {
+  initialDate?: string;
+  reviewFromCalendar?: boolean;
+  onDone: () => void;
+}) => <>
+  <output aria-label="追加先の日報日付">{initialDate}</output>
+  {reviewFromCalendar && <button onClick={onDone}>カレンダーへ戻る</button>}
+</> }));
 vi.mock("./pages/RecordsPage", () => ({ RecordsPage: () => null }));
 vi.mock("./pages/AdminPage", () => ({ AdminPage: () => null }));
 vi.mock("./pages/SettingsPage", () => ({ SettingsPage: () => null }));
@@ -124,15 +140,41 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+describe("Calendar report navigation", () => {
+  it("returns to the date opened from the calendar and clears it on normal home navigation", async () => {
+    const date = "2026-09-01";
+    authState.reports = [{ id: "draft", userId: authState.profile.uid, reportDate: date, status: "provisional" } as DailyReport];
+    await renderApp();
+    fireEvent.click(screen.getByRole("button", { name: `${date}の日報を確認` }));
+    expect(screen.getByLabelText("追加先の日報日付")).toHaveTextContent(date);
+    fireEvent.click(screen.getByRole("button", { name: "カレンダーへ戻る" }));
+    expect(screen.getByLabelText("カレンダーの選択日")).toHaveTextContent(date);
+    fireEvent.click(screen.getAllByRole("button", { name: "ホーム" })[0]);
+    expect(screen.queryByLabelText("カレンダーの選択日")).not.toBeInTheDocument();
+  });
+});
+
 describe("App Check recovery integration", () => {
   it("opens the daily report for the transferred date from weekly To Do", async () => {
-    await renderApp(); fireEvent.click(screen.getAllByRole("button", { name: "今週のTo Do" })[0]);
+    await renderApp(); fireEvent.click(screen.getAllByRole("button", { name: "会社の取り組み" })[0]);
+    fireEvent.click(screen.getByRole("button", { name: "今週やること" }));
     fireEvent.click(screen.getByRole("button", { name: "追加先の日報を開く" })); expect(screen.getByLabelText("追加先の日報日付")).toHaveTextContent("2026-10-19");
   });
-  it.each(["employee", "employee_manager", "president_viewer"] as Role[])("opens weekly To Do from both menus for %s", async role => {
+  it.each(["employee", "employee_manager", "president_viewer"] as Role[])("keeps one company workspace menu for %s", async role => {
     authState.profile.role = role; await renderApp();
-    const buttons = screen.getAllByRole("button", { name: "今週のTo Do" }); expect(buttons).toHaveLength(2);
-    fireEvent.click(buttons[0]); expect(screen.getByRole("heading", { name: "週間予定の内容" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "今週のTo Do" })).not.toBeInTheDocument();
+    const buttons = screen.getAllByRole("button", { name: "会社の取り組み" }); expect(buttons).toHaveLength(2);
+    fireEvent.click(buttons[0]);
+    expect(screen.getByRole("heading", { name: "会社の取り組み" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "全体計画" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "今週やること" }));
+    expect(screen.getByRole("heading", { name: "週間予定の内容" })).toBeInTheDocument();
+    expect(buttons.every(button => button.getAttribute("aria-current") === "page")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "全体計画" }));
+    expect(screen.queryByRole("heading", { name: "週間予定の内容" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "実績・振り返り" }));
+    expect(screen.getByRole("heading", { name: "期間集計の内容" })).toBeInTheDocument();
+    expect(buttons.every(button => button.getAttribute("aria-current") === "page")).toBe(true);
   });
   it("replaces raw App Check notification text with a persistent notice inside the app header", async () => {
     authState.recipientError = "AppCheck: Requests throttled due to previous 403 error. Attempts allowed again after 17h:02m:23s (appCheck/throttled).";
@@ -296,5 +338,36 @@ describe("notification entry after authentication", () => {
     await renderApp();
     expect(authState.openPush).not.toHaveBeenCalled();
     expect(window.location.hash).toBe("#announcement=push-post");
+  });
+});
+
+
+describe("private meeting resume navigation", () => {
+  it("requires server-confirmed owner capability even for another manager", async () => {
+    authState.profile.role = "employee_manager";
+    await renderApp();
+    expect(screen.queryByRole("button", { name: "会議レジュメ" })).not.toBeInTheDocument();
+  });
+  it.each<Role>(["employee", "president_viewer"])("hides the resume from %s", async role => {
+    authState.profile.role = role;
+    authState.canManageAccounts = true;
+    await renderApp();
+    expect(screen.queryByRole("button", { name: "会議レジュメ" })).not.toBeInTheDocument();
+  });
+  it("keeps an owner's edited draft when navigating away and back", async () => {
+    authState.profile.role = "employee_manager";
+    authState.canManageAccounts = true;
+    authState.reports = [{ id: "one", userId: "test-user", userName: "テスト利用者", reportDate: "2026-10-02", category: "営業", activities: "条件を確認", findings: "内容を整理", nextPlan: "次回協議", status: "submitted", isDemo: false }] as DailyReport[];
+    await renderApp();
+    const menu = within(screen.getByRole("complementary"));
+    fireEvent.click(menu.getByRole("button", { name: "会議レジュメ" }));
+    fireEvent.change(screen.getByLabelText("開始日"), { target: { value: "2026-10-01" } });
+    fireEvent.change(screen.getByLabelText("終了日"), { target: { value: "2026-10-28" } });
+    fireEvent.click(screen.getByRole("button", { name: "日報からたたき台を作成" }));
+    fireEvent.change(screen.getByLabelText("今回の要点（1行に1項目）"), { target: { value: "会議に向けた要点" } });
+    fireEvent.click(menu.getByRole("button", { name: "ホーム" }));
+    expect(screen.queryByRole("heading", { name: "会議レジュメ" })).not.toBeInTheDocument();
+    fireEvent.click(menu.getByRole("button", { name: "会議レジュメ" }));
+    expect(screen.getByLabelText("今回の要点（1行に1項目）")).toHaveValue("会議に向けた要点");
   });
 });

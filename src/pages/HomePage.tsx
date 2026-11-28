@@ -23,7 +23,8 @@ type HomeApp = { id: string; label: string; icon: LucideIcon; color: string; vis
 export function HomePage({ onSection, onAnnouncements, canManageAccounts = false, homeVisit = 0, ...operations }: HomePageProps) {
   const { profile } = useAuth();
   const { locale, t } = useI18n();
-  const [tool, setTool] = useState<HomeTool | null>(null);
+  const { initialCalendarDate } = operations;
+  const [tool, setTool] = useState<HomeTool | null>(initialCalendarDate ? "calendar" : null);
   const [aiUsage, setAiUsage] = useState<AuditEvent[]>([]);
   const launcherRef = useRef<HTMLElement>(null);
   const detailRef = useRef<HTMLDivElement>(null);
@@ -31,7 +32,7 @@ export function HomePage({ onSection, onAnnouncements, canManageAccounts = false
   const manager = profile?.role === "employee_manager";
   const today = todayJst();
   const ja = locale === "ja";
-  useEffect(() => { setTool(null); }, [homeVisit, profile?.uid]);
+  useEffect(() => { setTool(initialCalendarDate ? "calendar" : null); }, [homeVisit, initialCalendarDate, profile?.uid]);
   useEffect(() => {
     if (manager && !tool) return watchAiUsageEvents(setAiUsage);
   }, [manager, tool]);
@@ -75,7 +76,7 @@ export function HomePage({ onSection, onAnnouncements, canManageAccounts = false
     { id: "records", label: t("records"), icon: BarChart3, color: "indigo", visible: !president, open: () => onSection("records") },
     { id: "products", label: t("products"), icon: PackageSearch, color: "orange", visible: true, open: () => onSection("products") },
     { id: "workflow", label: t("workflow"), icon: RefreshCw, color: "cyan", visible: true, open: () => onSection("workflow") },
-    { id: "weeklyTodo", label: ja ? "今週のTo Do" : "本周待办", icon: ClipboardPenLine, color: "indigo", visible: true, open: () => onSection("weeklyTodo") },
+    { id: "weeklyTodo", label: ja ? "今週のTo Do" : "本周待办", icon: ClipboardPenLine, color: "indigo", visible: !businessFeatureAvailable, open: () => onSection("weeklyTodo") },
     { id: "business", label: ja ? "会社の取り組み" : "公司重点工作", icon: Flag, color: "violet", visible: businessFeatureAvailable, open: () => onSection("business") },
     { id: "admin", label: t("admin"), icon: SlidersHorizontal, color: "slate", visible: manager || president, open: () => onSection("admin"), status: manager && aiRuns >= MONTHLY_AI_GENERATION_ALERT_THRESHOLD ? (ja ? "AI利用状況を要確認" : "请检查AI使用情况") : undefined },
     { id: "accounts", label: ja ? "ログイン管理" : "登录管理", icon: UserRoundCog, color: "blue", visible: manager && canManageAccounts, open: () => onSection("accounts") },

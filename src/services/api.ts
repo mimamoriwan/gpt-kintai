@@ -1,9 +1,10 @@
+import {createAnnouncementUploader} from '@coco/announcements';
 import { httpsCallable } from "firebase/functions";
 import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
+  getDocFromServer,
   limitToLast,
   onSnapshot,
   orderBy,
@@ -15,6 +16,7 @@ import {
   type QueryConstraint
 } from "firebase/firestore";
 import {
+  getBlob,
   getDownloadURL,
   ref,
   uploadBytes
@@ -147,8 +149,8 @@ export function watchPresidentInstructions(
 
 export async function getAnnouncementForNotification(id: string): Promise<PresidentInstruction> {
   if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error("invalid-announcement-id");
-  const snapshot = await getDoc(doc(db, "presidentInstructions", id));
-  if (!snapshot.exists()) throw new Error("announcement-not-found");
+  const snapshot = await getDocFromServer(doc(db, "presidentInstructions", id));
+  if (!snapshot.exists() || snapshot.data().status === "cancelled") throw new Error("announcement-not-found");
   return { id: snapshot.id, ...snapshot.data() } as PresidentInstruction;
 }
 
@@ -241,37 +243,6 @@ export async function retryPresidentInstructionTranslation(instructionId: string
 export interface InstructionFileUploadOptions {
   onUploaded?: (attachment: Attachment) => void;
   onProgress?: (current: number, total: number) => void;
-}
-
-export async function uploadPresidentInstructionFiles(profile: UserProfile, instructionId: string, files: File[], existing: Attachment[], options: InstructionFileUploadOptions = {}): Promise<Attachment[]> {
-  const preparedFiles: File[] = [];
-  for (const file of files) preparedFiles.push(file.type.startsWith("image/") || /\.hei[cf]$/i.test(file.name) ? await compressProductImage(file) : file);
-  const validation = validateFiles(preparedFiles, existing);
-  if (validation) throw new Error(validation);
-  if (!preparedFiles.length) return [];
-  await prepareCallableSecurityContext(false);
-  const output: Attachment[] = [];
-  for (const file of preparedFiles) {
-    options.onProgress?.(output.length + 1, preparedFiles.length);
-    const id = crypto.randomUUID();
-    const prefix = profile.isDemo
-      ? `demo/${profile.demoDatasetId}/president-instructions/${instructionId}/${profile.uid}`
-      : `president-instructions/${instructionId}/${profile.uid}`;
-    const path = `${prefix}/${id}-${safeFilename(file.name)}`;
-    const objectRef = ref(storage, path);
-    await uploadBytes(objectRef, file, {
-      contentType: file.type,
-      customMetadata: {
-        ownerId: profile.uid,
-        instructionId,
-        ...(profile.isDemo ? { isDemo: "true", demoDatasetId: profile.demoDatasetId || "" } : {})
-      }
-    });
-    const attachment = { id, name: file.name, contentType: file.type, size: file.size, storagePath: path };
-    output.push(attachment);
-    options.onUploaded?.(attachment);
-  }
-  return output;
 }
 
 export function presidentInstructionAttachmentUrl(storagePath: string): Promise<string> {
@@ -820,3 +791,16 @@ export const saveNonWorkingReason = (input: Omit<NonWorkingReason, "id" | "userN
 export const saveEvidenceReference = (input: Omit<EvidenceReference, "id" | "createdBy" | "createdAt" | "updatedAt"> & { id?: string }) => callSave("saveEvidenceReference", input);
 export const saveMonthlyPackage = (input: { userId: string; month: string; driveUrl: string }) => callSave("saveMonthlyPackage", input);
 export const saveRenewalChecklist = (input: Omit<RenewalChecklist, "id" | "userName" | "updatedBy" | "createdAt" | "updatedAt">) => callSave("saveRenewalChecklist", input);
+const uploadSharedAnnouncement=createAnnouncementUploader({prepare:()=>prepareCallableSecurityContext(false),put:async(file,attachment,instructionId,profile)=>{await uploadBytes(ref(storage,attachment.storagePath!),file,{contentType:file.type,cacheControl:'private, no-store',customMetadata:{ownerId:profile.uid,instructionId,...(profile.isDemo?{isDemo:'true',demoDatasetId:profile.demoDatasetId||''}:{})}});return attachment;}});
+export async function uploadPresidentInstructionFiles(profile: UserProfile,instructionId: string,files: File[],existing: Attachment[],options: InstructionFileUploadOptions = {}):Promise<Attachment[]>{return uploadSharedAnnouncement(profile,instructionId,files,existing,options);}
+export async function updateAttachmentTags(input: import("@coco/announcements").AttachmentTagUpdate): Promise<{ ok: boolean }> {
+  const call = httpsCallable<typeof input, { ok: boolean }>(functions, "updatePresidentInstructionAttachmentTags");
+  return invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, async () => (await call(input)).data);
+}
+export async function suggestAttachmentTags(input: import("@coco/announcements").AttachmentTagSuggestionInput): Promise<{ tags: string[] }> {
+  const call = httpsCallable<typeof input, { tags: string[] }>(functions, "suggestPresidentInstructionAttachmentTags", { timeout: 30_000 });
+  return invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, async () => (await call(input)).data);
+}
+export function downloadAttachmentFile(storagePath: string): Promise<Blob> {
+  return getBlob(ref(storage, storagePath), 10 * 1024 * 1024);
+}

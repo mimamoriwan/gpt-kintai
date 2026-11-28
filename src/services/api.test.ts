@@ -272,7 +272,7 @@ describe("president instruction attachment uploads", () => {
     for (let index = 0; index < files.length; index += 1) {
       expect(mocks.uploadBytes.mock.calls[index]).toEqual([
         { fullPath: attachments[index].storagePath }, files[index],
-        { contentType: "application/pdf", customMetadata: { ownerId: profile.uid, instructionId: "draft-id" } }
+        { contentType: "application/pdf", cacheControl: "private, no-store", customMetadata: { ownerId: profile.uid, instructionId: "draft-id" } }
       ]);
     }
   });
