@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-01-calendar-report-status",
+    updatedAt: "2026-12-01T10:38:44+09:00",
+    kind: "improvement",
+    content: {
+      ja: {
+        title: "日報の作成・提出状況をカレンダーで確認",
+        areas: ["共有業務カレンダー", "日報"],
+        changes: ["本人確認待ち、業務メモなし、下書きなし、AI作成中、作成エラー、提出済みを日付ごとに表示します。"],
+        benefits: ["未提出の日付から、その日の日報を開いて業務メモを確認したり、下書きを作ったりできます。"]
+      },
+      "zh-CN": {
+        title: "在共享工作日历中查看日报生成及提交状态",
+        areas: ["共享工作日历", "日报"],
+        changes: ["按日期显示待本人确认、无工作记录、无草稿、AI正在生成、生成失败及已提交状态。"],
+        benefits: ["可以从未提交的日期打开当日日报，查看工作记录或生成草稿。"]
+      }
+    }
+  },
+  {
     id: "2026-11-26-daily-report-pdf-detail",
     updatedAt: "2026-11-26T11:29:51+09:00",
     kind: "fix",

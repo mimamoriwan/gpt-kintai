@@ -100,6 +100,7 @@ export default function App() {
   const businessEntry = useBusinessEntry(businessUid, openBusinessSection);
   const [attendance, setAttendance] = useState<AttendanceRecord[]>([]);
   const [reports, setReports] = useState<DailyReport[]>([]);
+  const [reportsReadyForUid, setReportsReadyForUid] = useState<string | null>(null);
   const [dailyReportAutomations, setDailyReportAutomations] = useState<DailyReportAutomation[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
@@ -137,10 +138,17 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    setReportsReadyForUid(null);
     if (!canUseApp || !profile) return;
     const unsubs = [
       watchAttendance(profile.uid, canViewAll, setAttendance, (error) => notify("error", error.message)),
-      watchReports(profile.uid, canViewAll, setReports, (error) => notify("error", error.message)),
+      watchReports(profile.uid, canViewAll, (rows, confirmedByServer) => {
+        setReports(rows);
+        if (confirmedByServer) setReportsReadyForUid(profile.uid);
+      }, (error) => {
+        setReportsReadyForUid(null);
+        notify("error", error.message);
+      }),
       watchDailyReportAutomations(profile.uid, canViewAll, setDailyReportAutomations, (error) => notify("error", error.message)),
       watchPresidentInstructions(profile, setPresidentInstructions, (error) => notify("error", error.message)),
       watchProducts(profile, canViewAll, setProducts, (error) => notify("error", error.message)),
@@ -207,7 +215,14 @@ export default function App() {
     navigate("weeklyTodo");
     if (memberId) setWeeklyTodoEntry({ uid: profile!.uid, memberId });
   }
-  function openReportDate(reportDate: string) { businessEntry.clearRoute(); setEditingReport(null); setInitialReportDate(reportDate); setCalendarReport(undefined); setSection("report"); window.scrollTo({ top: 0, behavior: "smooth" }); }
+  function openReportDate(reportDate: string, fromCalendar = false) {
+    businessEntry.clearRoute();
+    setEditingReport(null);
+    setInitialReportDate(reportDate);
+    setCalendarReport(fromCalendar ? { uid: user!.uid, date: reportDate } : undefined);
+    setSection("report");
+    window.scrollTo({ top: 0, behavior: fromCalendar ? "instant" : "smooth" });
+  }
   function openExistingReport(report: DailyReport, fromCalendar = false) {
     businessEntry.clearRoute();
     setEditingReport(report);
@@ -237,7 +252,7 @@ export default function App() {
     <Shell key={`${user.uid}:${profile.uid}`} section={section} onSection={navigate} instructions={scopedPresidentInstructions} users={announcementRecipients} notify={notify} announcementDraft={businessEntry.announcementDraft} canManageAccounts={canManageAccounts} notificationInstructionId={pushRoute.instructionId} onNotificationHandled={pushRoute.clear}>
       {(openInstructions) => <>
       <DailyReportReplies key={`replies:${profile.uid}`} reports={scopedReports} uid={profile.uid} selectedReportId={replyReportId} onOpen={setReplyReportId} onClose={() => setReplyReportId(null)} notify={notify} />
-      {section === "home" && <HomePage homeVisit={homeVisit} onSection={navigate} onAnnouncements={openInstructions} canManageAccounts={canManageAccounts} attendance={scopedAttendance} reports={scopedReports} automations={scopedDailyReportAutomations} holidayOverrides={holidayOverrides} instructions={scopedPresidentInstructions} users={announcementRecipients} onReport={() => navigate("report")} onReportDate={openReportDate} onConfirmReport={openExistingReport} onCalendarReport={(report) => openExistingReport(report, true)} initialCalendarDate={calendarDate} notify={notify} />}
+      {section === "home" && <HomePage homeVisit={homeVisit} onSection={navigate} onAnnouncements={openInstructions} canManageAccounts={canManageAccounts} attendance={scopedAttendance} reports={scopedReports} reportsReady={reportsReadyForUid === profile.uid} automations={scopedDailyReportAutomations} holidayOverrides={holidayOverrides} instructions={scopedPresidentInstructions} users={announcementRecipients} onReport={() => navigate("report")} onReportDate={openReportDate} onConfirmReport={openExistingReport} onCalendarReport={(report) => openExistingReport(report, true)} onCalendarReportDate={(date) => openReportDate(date, true)} initialCalendarDate={calendarDate} notify={notify} />}
       {section === "report" && <ReportPage reports={scopedReports} categories={categories} attendance={scopedAttendance} editing={editingReport} initialDate={initialReportDate} reviewFromCalendar={Boolean(calendarDate)} onDone={finishReport} notify={notify} />}
       {section === "records" && <RecordsPage onOpenReplies={setReplyReportId} attendance={scopedAttendance} reports={scopedReports} categories={categories} onEditReport={openExistingReport} notify={notify} />}
       {section === "products" && <ProductsPage products={scopedProducts} observations={scopedObservations} revisions={scopedProductRevisions} users={sortedUsers} notify={notify} />}

@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { formatDate, todayJst } from "../lib/format";
-import type { AttendanceRecord, CalendarEvent, DailyReport } from "../types";
+import type { AttendanceRecord, CalendarEvent, DailyReport, DailyReportAutomation } from "../types";
 import { SharedCalendar } from "./SharedCalendar";
 
 const members = [
@@ -13,6 +13,7 @@ const members = [
 const serviceMocks = vi.hoisted(() => ({
   getCalendarMembers: vi.fn(),
   watchCalendarEvents: vi.fn(),
+  watchCalendarMemoDates: vi.fn(),
   saveCalendarEvent: vi.fn(),
   deleteCalendarEvent: vi.fn()
 }));
@@ -30,6 +31,7 @@ vi.mock("../services/api", () => serviceMocks);
 
 beforeEach(() => {
   authState.profile = { uid: "manager", displayName: "管理者", role: "employee_manager", active: true };
+  serviceMocks.watchCalendarMemoDates.mockReset().mockReturnValue(vi.fn());
 });
 
 afterEach(() => {
@@ -141,7 +143,7 @@ describe("SharedCalendar", () => {
 
     expect(await screen.findByLabelText(/日報の提出状況/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `${formatDate(submittedDate)}、日報提出済み` })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: `${formatDate(today)}、日報未提出` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `${formatDate(today)}、日報未提出・下書きなし` })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `${formatDate(holiday)}、臨時休業` })).not.toHaveAccessibleName(/日報未提出/);
   });
 
@@ -178,6 +180,41 @@ describe("SharedCalendar", () => {
     expect(screen.queryByRole("button", { name: `${formatDate(date)}の日報を確認` })).not.toBeInTheDocument();
   });
 
+  it("uses memo availability and the signed-in user's automation state for dates without a report", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-20T03:00:00Z"));
+    const noMemoDate = "2026-11-11";
+    const hasMemoDate = "2026-11-12";
+    const failedDate = "2026-11-13";
+    const processingDate = "2026-11-16";
+    const onOpenReportDate = vi.fn();
+    serviceMocks.getCalendarMembers.mockResolvedValue(members);
+    serviceMocks.watchCalendarEvents.mockImplementation((_profile, _from, _to, callback) => { callback([]); return vi.fn(); });
+    serviceMocks.watchCalendarMemoDates.mockImplementation((_profile, _from, _to, callback) => {
+      callback(new Set([hasMemoDate, failedDate, processingDate]));
+      return vi.fn();
+    });
+    const automations = [
+      { userId: "manager", workDate: hasMemoDate, status: "blocked_no_memo" },
+      { userId: "manager", workDate: failedDate, status: "failed" },
+      { userId: "manager", workDate: processingDate, status: "generating" },
+      { userId: "fang-user", workDate: noMemoDate, status: "failed" }
+    ] as DailyReportAutomation[];
+
+    render(<SharedCalendar attendance={[]} reports={[]} automations={automations} holidayOverrides={[]} initialDate={noMemoDate} onOpenReportDate={onOpenReportDate} notify={vi.fn()} />);
+
+    expect(await screen.findByRole("button", { name: `${formatDate(noMemoDate)}、業務メモなし` })).toHaveTextContent("メモ無");
+    fireEvent.click(screen.getByRole("button", { name: "この日の日報を開く" }));
+    expect(onOpenReportDate).toHaveBeenLastCalledWith(noMemoDate);
+    fireEvent.click(screen.getByRole("button", { name: `${formatDate(hasMemoDate)}、日報未提出・下書きなし` }));
+    expect(screen.getByText(/業務メモが残っています/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "この日の日報を開く" }));
+    expect(onOpenReportDate).toHaveBeenLastCalledWith(hasMemoDate);
+    expect(screen.getByRole("button", { name: `${formatDate(failedDate)}、AI日報の作成エラー` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `${formatDate(processingDate)}、AI日報を作成中` })).toBeInTheDocument();
+    expect(serviceMocks.watchCalendarMemoDates).toHaveBeenCalledWith(expect.objectContaining({ uid: "manager" }), "2026-11-01", "2026-11-20", expect.any(Function), expect.any(Function));
+  });
+
   it("hides report status on the signed-in member's leave without attendance", async () => {
     const today = todayJst();
     serviceMocks.getCalendarMembers.mockResolvedValue(members);
@@ -201,7 +238,7 @@ describe("SharedCalendar", () => {
 
     render(<SharedCalendar attendance={[]} reports={[]} holidayOverrides={[{ id: "workday", date: today, dayType: "workday" }]} notify={vi.fn()} />);
 
-    expect(await screen.findByRole("button", { name: `${formatDate(today)}、予定1件、日報未提出` })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: `${formatDate(today)}、予定1件、日報未提出・下書きなし` })).toBeInTheDocument();
   });
 
   it("recognizes a legacy user id as the signed-in member's leave", async () => {
@@ -243,7 +280,7 @@ describe("SharedCalendar", () => {
       notify={vi.fn()}
     />);
 
-    expect(await screen.findByRole("button", { name: `${formatDate(today)}、臨時休業、日報未提出` })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: `${formatDate(today)}、臨時休業、日報未提出・下書きなし` })).toBeInTheDocument();
   });
 
   it("does not render report status for the president viewer", async () => {

@@ -1,22 +1,36 @@
 import { useEffect, useMemo, useState, type CSSProperties, type FormEvent } from "react";
-import { ArrowRight, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, Clock3, LoaderCircle, Pencil, Plane, Plus, Trash2, TriangleAlert, Users } from "lucide-react";
+import { ArrowRight, BriefcaseBusiness, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ClipboardPenLine, Clock3, FileX, LoaderCircle, Pencil, Plane, Plus, Trash2, TriangleAlert, Users } from "lucide-react";
 import { useAuth } from "../auth";
 import { useI18n } from "../i18n";
 import { CALENDAR_MEMBER_COLORS, calendarGridDays, calendarGridRange, calendarMemberColorMap, isEveryoneCalendarEvent, shiftCalendarMonth, sortCalendarEvents } from "../lib/calendar";
 import { resolveCompanyDay } from "../lib/companyCalendar";
 import { formatDate, todayJst } from "../lib/format";
-import { deleteCalendarEvent, getCalendarMembers, saveCalendarEvent, watchCalendarEvents } from "../services/api";
-import type { AttendanceRecord, CalendarEvent, CalendarEventInput, CalendarEventType, CalendarMember, CompanyHolidayOverride, DailyReport } from "../types";
+import { deleteCalendarEvent, getCalendarMembers, saveCalendarEvent, watchCalendarEvents, watchCalendarMemoDates } from "../services/api";
+import type { AttendanceRecord, CalendarEvent, CalendarEventInput, CalendarEventType, CalendarMember, CompanyHolidayOverride, DailyReport, DailyReportAutomation } from "../types";
 
 type Notify = (type: "success" | "error", message: string) => void;
 type MemberStyle = CSSProperties & { "--member-color": string; "--member-soft": string };
 
-export function SharedCalendar({ attendance, reports, holidayOverrides, initialDate, onConfirmReport, notify }: {
+const reportBadges = {
+  submitted: { Icon: CheckCircle2, ja: { label: "日報提出済み", short: "済" }, "zh-CN": { label: "日报已提交", short: "已交" } },
+  provisional: { Icon: Clock3, ja: { label: "日報本人確認待ち", short: "確認" }, "zh-CN": { label: "日报待本人确认", short: "待确认" } },
+  "no-memo": { Icon: FileX, ja: { label: "業務メモなし", short: "メモ無" }, "zh-CN": { label: "无工作记录", short: "无记录" } },
+  missing: { Icon: ClipboardPenLine, ja: { label: "日報未提出・下書きなし", short: "未" }, "zh-CN": { label: "日报未提交・无草稿", short: "未交" } },
+  creating: { Icon: LoaderCircle, ja: { label: "AI日報を作成中", short: "作成中" }, "zh-CN": { label: "AI正在生成日报", short: "生成中" } },
+  failed: { Icon: TriangleAlert, ja: { label: "AI日報の作成エラー", short: "要確認" }, "zh-CN": { label: "AI生成日报失败", short: "失败" } }
+} as const;
+type ReportStatus = keyof typeof reportBadges;
+const reportStatuses = Object.keys(reportBadges) as ReportStatus[];
+
+export function SharedCalendar({ attendance, reports, automations, reportsReady = true, holidayOverrides, initialDate, onConfirmReport, onOpenReportDate, notify }: {
   attendance: AttendanceRecord[];
   reports: DailyReport[];
+  automations?: DailyReportAutomation[];
+  reportsReady?: boolean;
   holidayOverrides: CompanyHolidayOverride[];
   initialDate?: string;
   onConfirmReport?: (report: DailyReport) => void;
+  onOpenReportDate?: (date: string) => void;
   notify: Notify;
 }) {
   const { profile } = useAuth();
@@ -29,6 +43,7 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
   const [loadingMembers, setLoadingMembers] = useState(true);
   const [loadingEvents, setLoadingEvents] = useState(true);
   const [editor, setEditor] = useState<{ date: string; event?: CalendarEvent } | null>(null);
+  const [memoSnapshot, setMemoSnapshot] = useState<{ key: string; dates: ReadonlySet<string> }>();
   const showReportStatus = profile?.role !== "president_viewer";
   const ownReportsByDate = useMemo(() => {
     const byDate = new Map<string, DailyReport>();
@@ -37,9 +52,18 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
     }
     return byDate;
   }, [profile?.uid, reports]);
+  const ownAutomationByDate = useMemo(() => {
+    const byDate = new Map<string, DailyReportAutomation["status"]>();
+    for (const automation of automations ?? []) {
+      if (automation.userId === profile?.uid) byDate.set(automation.workDate, automation.status);
+    }
+    return byDate;
+  }, [automations, profile?.uid]);
   const ownAttendanceDates = useMemo(() => new Set(attendance.filter((item) => item.userId === profile?.uid).map((item) => item.workDate)), [attendance, profile?.uid]);
   const days = useMemo(() => calendarGridDays(viewMonth), [viewMonth]);
   const range = useMemo(() => calendarGridRange(viewMonth), [viewMonth]);
+  const memoKey = `${profile?.uid}:${profile?.isDemo}:${profile?.demoDatasetId}:${viewMonth}`;
+  const memoDates = memoSnapshot?.key === memoKey ? memoSnapshot.dates : undefined;
   const eventsByDate = useMemo(() => {
     const grouped = new Map<string, CalendarEvent[]>();
     for (const event of sortCalendarEvents(events)) grouped.set(event.date, [...(grouped.get(event.date) || []), event]);
@@ -84,6 +108,16 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
     });
   }, [locale, notify, profile?.demoDatasetId, profile?.isDemo, profile?.uid, range.fromDate, range.toDate]);
 
+  useEffect(() => {
+    const fromDate = `${viewMonth}-01`;
+    setMemoSnapshot(undefined);
+    if (!profile || !showReportStatus || fromDate > today) return;
+    const toDate = viewMonth === today.slice(0, 7) ? today : `${viewMonth}-31`;
+    return watchCalendarMemoDates(profile, fromDate, toDate,
+      (dates) => setMemoSnapshot({ key: memoKey, dates }),
+      () => setMemoSnapshot(undefined));
+  }, [memoKey, profile, showReportStatus, today, viewMonth]);
+
   if (!profile) return null;
 
   function memberStyle(memberId: string): MemberStyle {
@@ -103,7 +137,7 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
   }
   function returnToToday() { setViewMonth(today.slice(0, 7)); setSelectedDate(today); }
 
-  function reportStatus(date: string): "submitted" | "provisional" | "missing" | null {
+  function reportStatus(date: string): ReportStatus | null {
     if (date > today || !showReportStatus || loadingMembers || loadingEvents) return null;
     const hasAttendance = ownAttendanceDates.has(date);
     const hasOwnLeave = (eventsByDate.get(date) || []).some((event) => event.eventType === "leave"
@@ -111,13 +145,25 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
     const companyDay = resolveCompanyDay(date, holidayOverrides.find((item) => item.date === date));
     if (hasOwnLeave || (!hasAttendance && companyDay.isHoliday)) return null;
     const report = ownReportsByDate.get(date);
-    if (!report) return "missing";
-    return report.status === "provisional" ? "provisional" : "submitted";
+    if (report) return report.status === "provisional" ? "provisional" : "submitted";
+    if (!reportsReady) return null;
+    const automation = ownAutomationByDate.get(date);
+    if (automation === "failed") return "failed";
+    if (automation === "queued" || automation === "generating") return "creating";
+    if (memoDates ? !memoDates.has(date) : automation === "blocked_no_memo") return "no-memo";
+    return "missing";
   }
 
   const selectedCompanyDay = resolveCompanyDay(selectedDate, holidayOverrides.find((item) => item.date === selectedDate));
   const selectedReportStatus = reportStatus(selectedDate);
   const selectedDraft = selectedReportStatus === "provisional" ? ownReportsByDate.get(selectedDate) : undefined;
+  const canOpenReportDate = selectedReportStatus === "missing" || selectedReportStatus === "no-memo" || selectedReportStatus === "failed";
+  const selectedBadge = selectedReportStatus && reportBadges[selectedReportStatus];
+  const selectedStatusHint = selectedReportStatus === "provisional"
+    ? (locale === "ja" ? "AIによる下書きができています。内容を確認して提出できます。" : "AI草稿已生成，确认内容后即可提交。")
+    : selectedReportStatus === "missing" && memoDates?.has(selectedDate)
+      ? (locale === "ja" ? "業務メモが残っています。日報画面からAIで下書きを作成できます。" : "已有工作记录，可在日报页面用AI生成草稿。")
+      : undefined;
 
   return <>
     <section className="card shared-calendar-card" aria-labelledby="shared-calendar-title">
@@ -140,9 +186,10 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
           <span className="calendar-type-chip leave"><LeaveMark />{eventTypeLabel("leave", locale)}</span>
         </div>
         {showReportStatus && <div className="calendar-report-legend" aria-label={locale === "ja" ? "日報の提出状況" : "日报提交状态"}>
-          <span className="calendar-report-status submitted"><CheckCircle2 size={12} />{locale === "ja" ? "日報提出済み" : "日报已提交"}</span>
-          <span className="calendar-report-status provisional"><Clock3 size={12} />{locale === "ja" ? "本人確認待ち" : "待本人确认"}</span>
-          <span className="calendar-report-status missing"><TriangleAlert size={12} />{locale === "ja" ? "日報未提出" : "日报未提交"}</span>
+          {reportStatuses.map((status) => {
+            const { Icon, [locale]: copy } = reportBadges[status];
+            return <span key={status} className={`calendar-report-status ${status}`}><Icon size={12} aria-hidden="true" />{copy.label}</span>;
+          })}
         </div>}
       </div>
 
@@ -161,19 +208,17 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
               const dayLabel = formatDate(day.date, locale === "ja" ? "ja-JP" : "zh-CN");
               const draft = dailyReportStatus === "provisional" ? ownReportsByDate.get(day.date) : undefined;
               const canOpenDraft = Boolean(draft && onConfirmReport);
+              const badge = dailyReportStatus && reportBadges[dailyReportStatus];
               const ariaEventCount = dayEvents.length ? (locale === "ja" ? `、予定${dayEvents.length}件` : `，${dayEvents.length}项日程`) : "";
-              const ariaReportStatus = dailyReportStatus === "submitted"
-                ? (locale === "ja" ? "、日報提出済み" : "，日报已提交")
-                : dailyReportStatus === "provisional" ? (locale === "ja" ? "、日報本人確認待ち" : "，日报待本人确认")
-                  : dailyReportStatus === "missing" ? (locale === "ja" ? "、日報未提出" : "，日报未提交") : "";
+              const ariaReportStatus = badge ? `${locale === "ja" ? "、" : "，"}${badge[locale].label}` : "";
               return <div className={`calendar-day-cell${canOpenDraft ? " has-report-action" : ""}`} key={day.date}>
                 <button type="button"
                   className={`calendar-day ${day.inCurrentMonth ? "" : "outside"} ${companyDay.isHoliday ? "holiday" : ""} ${day.date === today ? "today" : ""} ${day.date === selectedDate ? "selected" : ""}`}
                   aria-label={`${dayLabel}${namedHoliday ? `、${companyDay.label}` : ""}${ariaEventCount}${ariaReportStatus}`}
                   aria-pressed={day.date === selectedDate} onClick={() => selectDay(day.date)}>
                   <span className="calendar-day-number">{day.dayNumber}</span>
-                  {dailyReportStatus && !canOpenDraft && <span className={`calendar-day-report-status ${dailyReportStatus}`} aria-hidden="true">
-                    {dailyReportStatus === "submitted" ? <><CheckCircle2 size={10} />{locale === "ja" ? "済" : "已交"}</> : dailyReportStatus === "provisional" ? <><Clock3 size={10} />{locale === "ja" ? "仮" : "待确认"}</> : <><TriangleAlert size={10} />{locale === "ja" ? "未" : "未交"}</>}
+                  {badge && !canOpenDraft && <span className={`calendar-day-report-status ${dailyReportStatus}`} aria-hidden="true">
+                    <badge.Icon size={10} />{badge[locale].short}
                   </span>}
                   {namedHoliday && <small className="calendar-holiday-name">{companyDay.label}</small>}
                   <span className="calendar-day-type-markers" aria-hidden="true">{eventTypes.map((type) => <i className={`calendar-day-type ${type}`} key={type}>{type === "business_trip" ? <Plane size={9} /> : type === "leave" ? "休" : <BriefcaseBusiness size={9} />}</i>)}</span>
@@ -186,7 +231,7 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
                 {draft && onConfirmReport && <button type="button" className="calendar-day-report-status provisional"
                   aria-label={locale === "ja" ? `${dayLabel}の日報を確認` : `确认${dayLabel}的日报`}
                   onClick={() => onConfirmReport(draft)}>
-                  <Clock3 size={10} aria-hidden="true" />{locale === "ja" ? "仮" : "待"}
+                  <Clock3 size={10} aria-hidden="true" />{reportBadges.provisional[locale].short}
                 </button>}
               </div>;
             })}
@@ -205,16 +250,21 @@ export function SharedCalendar({ attendance, reports, holidayOverrides, initialD
                   <button type="button" className="calendar-report-status provisional" onClick={() => onConfirmReport(selectedDraft)}>
                     <Clock3 size={12} aria-hidden="true" />{locale === "ja" ? "日報本人確認待ち" : "日报待本人确认"}<ArrowRight size={12} aria-hidden="true" />
                   </button>
-                ) : selectedReportStatus && (
+                ) : selectedBadge && (
                   <span className={`calendar-report-status ${selectedReportStatus}`}>
-                    {selectedReportStatus === "submitted" ? <CheckCircle2 size={12} /> : selectedReportStatus === "provisional" ? <Clock3 size={12} /> : <TriangleAlert size={12} />}
-                    {selectedReportStatus === "submitted" ? (locale === "ja" ? "日報提出済み" : "日报已提交") : selectedReportStatus === "provisional" ? (locale === "ja" ? "日報本人確認待ち" : "日报待本人确认") : (locale === "ja" ? "日報未提出" : "日报未提交")}
+                    <selectedBadge.Icon size={12} aria-hidden="true" />{selectedBadge[locale].label}
                   </span>
                 )}
               </span>
             </div>
             <button className="button primary calendar-add-button" type="button" disabled={loadingMembers || members.length === 0} onClick={() => setEditor({ date: selectedDate })}><Plus size={17} />{locale === "ja" ? "予定を追加" : "添加日程"}</button>
           </div>
+          {(selectedStatusHint || (canOpenReportDate && onOpenReportDate)) && <div className="calendar-report-next">
+            {selectedStatusHint && <small>{selectedStatusHint}</small>}
+            {canOpenReportDate && onOpenReportDate && <button type="button" className="button secondary" onClick={() => onOpenReportDate(selectedDate)}>
+              {locale === "ja" ? "この日の日報を開く" : "打开当日日报"}<ArrowRight size={14} aria-hidden="true" />
+            </button>}
+          </div>}
           <div className="calendar-day-events">
             {!loadingEvents && selectedEvents.length === 0 && <div className="calendar-empty"><CalendarDays size={26} /><strong>{locale === "ja" ? "予定はありません" : "暂无日程"}</strong><small>{locale === "ja" ? "業務予定・出張・休みを追加できます。" : "可添加工作安排、出差或休息。"}</small></div>}
             {selectedEvents.map((event) => <article className={`calendar-event-row event-${event.eventType}`} key={event.id}>

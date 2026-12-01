@@ -287,11 +287,17 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
     finally { setBusy(false); }
   }
 
-  const WorkLogCard = reviewFromCalendar ? "details" : "section";
   const isProvisional = activeReport?.status === "provisional";
+  const collapseMemos = reviewFromCalendar && isProvisional;
+  const WorkLogCard = collapseMemos ? "details" : "section";
+  const reportInstruction = isProvisional
+    ? (locale === "ja" ? "内容を確認・修正して正式提出してください" : "请确认并修改内容后正式提交")
+    : reviewFromCalendar
+      ? (locale === "ja" ? "選択した日のメモを確認し、AIまたは手入力で日報を作成できます" : "查看选定日期的工作记录，可使用AI或手动填写日报")
+      : (locale === "ja" ? "記録する日を最初に選んでください" : "请先选择要记录的日期");
   return (
     <div className="page report-page">
-      <div className="page-heading"><div><span className="eyebrow">DAILY WORK REPORT</span><h1 ref={headingRef} tabIndex={reviewFromCalendar ? -1 : undefined}>{isProvisional ? (locale === "ja" ? "自動作成された日報を確認" : "确认自动生成的日报") : activeReport ? t("editSubmitted") : t("dailyReport")}</h1><p>{isProvisional ? (locale === "ja" ? "内容を確認・修正して正式提出してください" : "请确认并修改内容后正式提交") : (locale === "ja" ? "記録する日を最初に選んでください" : "请先选择要记录的日期")}</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">DAILY WORK REPORT</span><h1 ref={headingRef} tabIndex={reviewFromCalendar ? -1 : undefined}>{isProvisional ? (locale === "ja" ? "自動作成された日報を確認" : "确认自动生成的日报") : activeReport ? t("editSubmitted") : t("dailyReport")}</h1><p>{reportInstruction}</p></div></div>
       <section className={`card report-date-card${reviewFromCalendar ? " review-date" : ""}`}>
         {!reviewFromCalendar && <label>
           <span><CalendarDays size={18} />{locale === "ja" ? "日報の日付" : "日报日期"}</span>
@@ -303,9 +309,9 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
           {activeReport && <span className={`status-chip ${isProvisional ? "blue" : "amber"}`}>{isProvisional ? (locale === "ja" ? "自動作成済み・本人未確認" : "已自动生成・待本人确认") : (locale === "ja" ? "提出済み・修正中" : "已提交・修改中")}</span>}
         </div>
       </section>
-      <WorkLogCard className={`card work-log-card${reviewFromCalendar ? " review-memos" : ""}`} onToggle={reviewFromCalendar ? () => resizeTextarea(workMemoRef.current) : undefined}>
-        {reviewFromCalendar && <summary>{locale === "ja" ? "元の業務メモを表示" : "查看原始工作记录"}</summary>}
-        {!reviewFromCalendar && <div className="work-log-heading"><span><Tags size={20} /><strong>{locale === "ja" ? "今日の業務メモ" : "今天的工作记录"}</strong></span><small>{locale === "ja" ? "仕事のたびに短く追加できます" : "每完成一项工作即可简短记录"}</small></div>}
+      <WorkLogCard className={`card work-log-card${collapseMemos ? " review-memos" : ""}`} onToggle={collapseMemos ? () => resizeTextarea(workMemoRef.current) : undefined}>
+        {collapseMemos ? <summary>{locale === "ja" ? "元の業務メモを表示" : "查看原始工作记录"}</summary>
+          : <div className="work-log-heading"><span><Tags size={20} /><strong>{reportDate === todayJst() ? (locale === "ja" ? "今日の業務メモ" : "今天的工作记录") : (locale === "ja" ? "対象日の業務メモ" : "所选日期的工作记录")}</strong></span><small>{locale === "ja" ? "仕事のたびに短く追加できます" : "每完成一项工作即可简短记录"}</small></div>}
         <div className="work-tag-list">
           {availableTags.map((tag) => <button type="button" key={tag.id} className={selectedTag === tag.id ? "active" : ""} onClick={() => setSelectedTag(tag.id)}>{tag.label}</button>)}
           <button type="button" className="add-tag" onClick={() => setShowTagInput((value) => !value)}><Plus size={15} />{locale === "ja" ? "個人タグ" : "个人标签"}</button>

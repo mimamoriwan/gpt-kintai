@@ -25,6 +25,7 @@ import { db, functions, prepareCallableSecurityContext, storage } from "../fireb
 import { compressImage, validateFiles, validHttpUrl } from "../lib/files";
 import { calendarEventPayload } from "../lib/calendar";
 import { invokeWithVerifiedSecurityContext } from "../lib/callable";
+import { recordIsVisibleInDemoScope } from "../lib/demo";
 import { safeFilename } from "../lib/format";
 import { compressProductImage, fileToDataUrl } from "../lib/product";
 import type {
@@ -93,14 +94,14 @@ export function watchAttendance(
 export function watchReports(
   userId: string | null,
   canViewAll: boolean,
-  callback: (rows: DailyReport[]) => void,
+  callback: (rows: DailyReport[], confirmedByServer: boolean) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const constraints: QueryConstraint[] = [];
   if (userId && !canViewAll) constraints.push(where("userId", "==", userId));
   constraints.push(orderBy("reportDate", "desc"));
-  return onSnapshot(query(collection(db, "dailyReports"), ...constraints), (snapshot) => {
-    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as DailyReport));
+  return onSnapshot(query(collection(db, "dailyReports"), ...constraints), { includeMetadataChanges: true }, (snapshot) => {
+    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as DailyReport), !snapshot.metadata.fromCache);
   }, (error) => onError?.(error));
 }
 
@@ -406,6 +407,19 @@ export function watchWorkLogs(userId: string, workDate: string, callback: (logs:
     rows.sort((a, b) => (a.createdAt?.toMillis?.() || 0) - (b.createdAt?.toMillis?.() || 0));
     callback(rows);
   }, (error) => onError?.(error));
+}
+
+export function watchCalendarMemoDates(profile: UserProfile, fromDate: string, toDate: string, callback: (dates: ReadonlySet<string>) => void, onError: () => void): Unsubscribe {
+  const logs = query(collection(db, "workLogs"), where("userId", "==", profile.uid), where("workDate", ">=", fromDate), where("workDate", "<=", toDate));
+  return onSnapshot(logs, { includeMetadataChanges: true }, (snapshot) => {
+    if (snapshot.metadata.fromCache) return;
+    const dates = new Set<string>();
+    for (const item of snapshot.docs) {
+      const log = item.data() as WorkLogEntry;
+      if (typeof log.text === "string" && log.text.trim() && recordIsVisibleInDemoScope(log, profile, false)) dates.add(log.workDate);
+    }
+    callback(dates);
+  }, onError);
 }
 
 function demoWriteFields(source?: { isDemo?: boolean; demoDatasetId?: string; seedVersion?: string }) {
