@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-11-26-daily-report-pdf-detail",
+    updatedAt: "2026-11-26T11:29:51+09:00",
+    kind: "fix",
+    content: {
+      ja: {
+        title: "AI日報で画像になっているPDFを読み取りやすく改善",
+        areas: ["日報", "業務メモの添付資料", "AI下書き"],
+        changes: ["PDFを高精細でAIに渡し、画像だけのページにある文字や表も日報の参考にします。", "以前の方法で下書きが作られたPDFも、次の日報作成時に再解析します。"],
+        benefits: ["画像形式のスライドなどを日報に反映しやすくなります。業務メモに保存済みのPDFは添付し直さずに使えます。"]
+      },
+      "zh-CN": {
+        title: "改进 AI 日报对图片型 PDF 的读取",
+        areas: ["日报", "工作记录附件", "AI 草稿"],
+        changes: ["以较高的清晰度向 AI 提供 PDF，以便参考纯图片页面中的文字和表格。", "下次生成日报时，将重新分析曾用旧方式生成草稿的 PDF。"],
+        benefits: ["更容易在日报中参考图片型幻灯片等资料。工作记录中已保存的 PDF 无需重新上传。"]
+      }
+    }
+  },
+  {
     id: "2026-11-24-announcement-shared-attachment-tags",
     updatedAt: "2026-11-24T09:42:39+09:00",
     kind: "feature",

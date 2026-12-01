@@ -1,6 +1,10 @@
+import type { ResponseInputFile, ResponseInputImage } from "openai/resources/responses/responses";
+
 export const MAX_DAILY_DRAFT_FILES = 10;
 export const MAX_DAILY_DRAFT_BYTES = 20 * 1024 * 1024;
 export const MAX_DAILY_DRAFT_CACHE_ENTRIES = 10;
+const PDF_CONTENT_TYPE = "application/pdf";
+const PDF_IMAGE_DETAIL = "high";
 
 export type DailyDraftAttachmentInput = {
   id?: unknown;
@@ -109,9 +113,37 @@ export function prepareDailyDraftSource(
       contentType,
       size,
       storagePath
-    }))
+    })),
+    // Saved PDF drafts generated at low detail should be rebuilt once from the same attachments.
+    ...(files.some((file) => file.contentType === PDF_CONTENT_TYPE) ? { pdfImageDetail: PDF_IMAGE_DETAIL } : {})
   });
   return { memoSources, files, skippedLinkCount, fingerprintJson };
+}
+
+export function dailyDraftAttachmentContent(
+  file: Pick<DailyDraftFileSource, "name" | "contentType"> & { bytes: Buffer }
+): ResponseInputFile | ResponseInputImage {
+  const data = `data:${file.contentType};base64,${file.bytes.toString("base64")}`;
+  if (file.contentType.startsWith("image/")) return { type: "input_image", image_url: data, detail: "low" };
+  return {
+    type: "input_file",
+    filename: aiInputFilename(file.name, file.contentType),
+    file_data: data,
+    ...(file.contentType === PDF_CONTENT_TYPE ? { detail: PDF_IMAGE_DETAIL } : {})
+  };
+}
+
+function aiInputFilename(name: string, contentType: string): string {
+  const extension = contentType === PDF_CONTENT_TYPE
+    ? ".pdf"
+    : contentType === "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+      ? ".docx"
+      : contentType === "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ? ".xlsx"
+        : ".jpg";
+  const cleaned = name.split(/[\\/]/).pop()?.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 160) || `attachment${extension}`;
+  if (cleaned.toLowerCase().endsWith(extension)) return cleaned;
+  return `${cleaned.replace(/\.[^.]+$/, "")}${extension}`;
 }
 
 export function assertDailyDraftAttachmentLimits(files: DailyDraftFileSource[]): void {
