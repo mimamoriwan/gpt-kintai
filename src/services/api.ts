@@ -528,6 +528,11 @@ export async function correctAttendance(input: {
   );
 }
 
+export async function markDailyReportUnsubmitted(reportDate: string): Promise<void> {
+  const call = httpsCallable<{ reportDate: string }, { ok: true }>(functions, "markDailyReportUnsubmitted");
+  await invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, () => call({ reportDate }));
+}
+
 export async function submitReport(input: {
   reportId?: string;
   reportDate: string;

@@ -8,7 +8,7 @@ export type TranslationStatus = "not_required" | "pending" | "completed" | "fail
 export type ReviewStatus = "not_required" | "unreviewed" | "reviewed" | "needs_review";
 export type DailyReportStatus = "provisional" | "submitted";
 export type DailyReportCreationMethod = "manual" | "auto_clock_out" | "auto_day_rollover";
-export type DailyReportAutomationStatus = "queued" | "generating" | "created" | "blocked_no_memo" | "failed";
+export type DailyReportAutomationStatus = "queued" | "generating" | "created" | "blocked_no_memo" | "failed" | "unsubmitted";
 export type DailyReportAutomationTrigger = "clock_out" | "day_rollover" | "memo_updated";
 export type CompanyDayType = "company_holiday" | "workday";
 export type CalendarEventType = "work" | "business_trip" | "leave";
@@ -201,6 +201,9 @@ export interface DailyReportAutomation extends DemoRecordMetadata {
   reportId?: string;
   sourceContentHash?: string;
   lastError?: string;
+  unsubmittedReason?: "no_memo";
+  unsubmittedAt?: Timestamp;
+  unsubmittedBy?: string;
   completedAt?: Timestamp;
   confirmedAt?: Timestamp;
   confirmedBy?: string;
@@ -222,7 +225,7 @@ export interface AuditEvent extends DemoRecordMetadata {
   id: string;
   actorId: string;
   subjectUserId: string;
-  entityType: "attendance" | "daily_report" | "daily_report_draft" | "user" | "company_calendar" | "product" | "product_observation";
+  entityType: "attendance" | "daily_report" | "daily_report_draft" | "daily_report_automation" | "user" | "company_calendar" | "product" | "product_observation";
   entityId: string;
   action: string;
   reason?: string;

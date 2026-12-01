@@ -8,7 +8,8 @@ import { resolveCompanyDay } from "../lib/companyCalendar";
 import { MONTHLY_AI_GENERATION_ALERT_THRESHOLD, aiApiGenerationCount, monthlyAiUsageEvents } from "../lib/aiUsage";
 import { isAppCheckThrottleError } from "../lib/callable";
 import { clearMissedClockOutDraft, readMissedClockOutDraft, reloadWithMissedClockOutDraft } from "../lib/attendanceRecovery";
-import { clockIn, clockOut, correctAttendance, watchAiUsageEvents } from "../services/api";
+import { unsubmittedReportReason } from "../lib/unsubmittedReport";
+import { clockIn, clockOut, correctAttendance, markDailyReportUnsubmitted, watchAiUsageEvents } from "../services/api";
 import type { AnnouncementRecipient, AttendanceRecord, AuditEvent, CompanyHolidayOverride, DailyReport, DailyReportAutomation, PresidentInstruction, WorkMode } from "../types";
 
 type AttendanceSaveAction = "start" | "end" | "correction";
@@ -40,6 +41,9 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
   const [manualStartTime, setManualStartTime] = useState("");
   const [manualStartReason, setManualStartReason] = useState("");
   const [aiUsageEvents, setAiUsageEvents] = useState<AuditEvent[]>([]);
+  const [unsubmittedDate, setUnsubmittedDate] = useState<string>();
+  const [savingUnsubmitted, setSavingUnsubmitted] = useState(false);
+  const [recordedReportDates, setRecordedReportDates] = useState<string[]>([]);
   const today = todayJst();
   const presidentHome = profile?.role === "president_viewer";
   const managerHome = profile?.role === "employee_manager";
@@ -58,6 +62,9 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
     setMissedAppCheckError(null);
     setMissedRecoveryStorageFailed(false);
     restoredMissedDraft.current = null;
+    setUnsubmittedDate(undefined);
+    setSavingUnsubmitted(false);
+    setRecordedReportDates([]);
   }, [profile?.uid]);
   useEffect(() => {
     if (!awaitingAttendance) return;
@@ -106,12 +113,17 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
   const actionableAutomation = useMemo(() => automations
     .filter((item) => item.userId === profile?.uid
       && (item.status === "blocked_no_memo" || item.status === "failed")
+      && !recordedReportDates.includes(item.workDate)
       && !ownReports.some((report) => report.reportDate === item.workDate && report.status !== "provisional"))
-    .sort((a, b) => a.workDate.localeCompare(b.workDate))[0], [automations, ownReports, profile?.uid]);
+    .sort((a, b) => a.workDate.localeCompare(b.workDate))[0], [automations, ownReports, profile?.uid, recordedReportDates]);
+  const canRecordUnsubmitted = profile?.isDemo !== true && actionableAutomation?.status === "blocked_no_memo"
+    && !ownReports.some((report) => report.reportDate === actionableAutomation.workDate);
+  const todayUnsubmitted = !hasReport && (recordedReportDates.includes(today)
+    || automations.some((item) => item.userId === profile?.uid && item.workDate === today && item.status === "unsubmitted"));
   const generatingToday = automations.some((item) => item.userId === profile?.uid && item.workDate === today && (item.status === "queued" || item.status === "generating"));
   const companyDay = useMemo(() => resolveCompanyDay(today, holidayOverrides.find((item) => item.date === today)), [holidayOverrides, today]);
   const hasTodayWork = Boolean(todayRecord || (active && active.workDate === today));
-  const showReportReminder = !hasReport && (!companyDay.isHoliday || hasTodayWork);
+  const showReportReminder = !hasReport && !todayUnsubmitted && (!companyDay.isHoliday || hasTodayWork);
   const modeOptions = useMemo(() => [
     { value: "office" as const, label: t("office"), icon: Building2 },
     { value: "business_trip" as const, label: t("business_trip"), icon: Plane },
@@ -250,6 +262,25 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
     }
   }
 
+  async function recordUnsubmitted() {
+    if (!unsubmittedDate || savingUnsubmitted) return;
+    const date = unsubmittedDate;
+    const version = attendanceWriteVersion.current;
+    setSavingUnsubmitted(true);
+    try {
+      await markDailyReportUnsubmitted(date);
+      if (version !== attendanceWriteVersion.current) return;
+      setRecordedReportDates((dates) => [...dates, date]);
+      setUnsubmittedDate(undefined);
+      notify("success", locale === "ja" ? "日報を未提出として記録しました。" : "已记录为未提交日报。");
+    } catch (error) {
+      if (version !== attendanceWriteVersion.current) return;
+      notify("error", locale === "ja" && error instanceof Error ? error.message : (locale === "ja" ? "未提出を記録できませんでした。" : "无法记录为未提交，请检查当日日报或工作记录。"));
+    } finally {
+      if (version === attendanceWriteVersion.current) setSavingUnsubmitted(false);
+    }
+  }
+
   return (
     <div className="page home-operations-page">
       <div className="page-heading"><h1>{view === "calendar" ? (locale === "ja" ? "共有業務カレンダー" : "共享工作日历") : (locale === "ja" ? "勤怠・打刻" : "考勤与打卡")}</h1><p>{formatDate(today, locale === "ja" ? "ja-JP" : "zh-CN")}</p></div>
@@ -257,7 +288,10 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
       {!presidentHome && actionableAutomation && <section className="card automatic-report-alert error" role="alert">
         <span className="modal-icon warning"><AlertTriangle size={24} /></span>
         <span><strong>{actionableAutomation.status === "blocked_no_memo" ? (locale === "ja" ? "業務メモがないため日報を作成できませんでした" : "因没有工作记录，无法生成日报") : (locale === "ja" ? "日報の自動作成に失敗しました" : "日报自动生成失败")}</strong><small>{formatDate(actionableAutomation.workDate, locale === "ja" ? "ja-JP" : "zh-CN")} · {actionableAutomation.lastError || (locale === "ja" ? "業務メモを確認して、日報画面から作成してください。" : "请检查工作记录并在日报页面生成。")}</small></span>
-        <button className="button warning" type="button" onClick={() => onReportDate ? onReportDate(actionableAutomation.workDate) : onReport()}>{locale === "ja" ? "メモを確認" : "检查记录"}</button>
+        <div className="automatic-report-actions">
+          <button className="button warning" type="button" onClick={() => onReportDate ? onReportDate(actionableAutomation.workDate) : onReport()}>{locale === "ja" ? "メモを確認" : "检查记录"}</button>
+          {canRecordUnsubmitted && <button className="button secondary" type="button" onClick={() => setUnsubmittedDate(actionableAutomation.workDate)}>{locale === "ja" ? "未提出として記録" : "记录为未提交"}</button>}
+        </div>
       </section>}
       {!presidentHome && actionableProvisional && <section className="card automatic-report-alert provisional" role="status">
         <span className="notice-icon">日</span>
@@ -302,6 +336,7 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
         </section>}
         {!presidentHome && <aside className="home-aside">
           {showReportReminder && !generatingToday && <button className="notice-card report" onClick={onReport}><span className="notice-icon">日</span><span><strong>{t("reportReminder")}</strong><small>{t("writeReport")}</small></span><ArrowRight size={20} /></button>}
+          {todayUnsubmitted && <div className="notice-card report"><span className="notice-icon">日</span><span><strong>{locale === "ja" ? "日報を未提出として記録済み" : "已记录为未提交日报"}</strong><small>{unsubmittedReportReason[locale].no_memo}</small></span></div>}
           {generatingToday && <div className="notice-card report"><span className="notice-icon">AI</span><span><strong>{locale === "ja" ? "日報を自動作成中です" : "正在自动生成日报"}</strong><small>{locale === "ja" ? "完了後に内容確認をお願いします" : "完成后请确认内容"}</small></span></div>}
           {companyDay.isHoliday && !hasTodayWork && !hasReport && <div className="notice-card holiday"><CalendarOff size={22} /><span><strong>{locale === "ja" ? "会社休日（予定）" : "公司休息日（计划）"}</strong><small>{locale === "ja" ? "未打刻・日報未提出の警告対象外です" : "不显示漏打卡或未交日报提醒"}</small></span></div>}
           {todayProvisional && <button className="notice-card report" onClick={() => onConfirmReport ? onConfirmReport(todayProvisional) : onReport()}><span className="notice-icon">仮</span><span><strong>{locale === "ja" ? "自動作成済み・本人未確認" : "已自动生成・待本人确认"}</strong><small>{locale === "ja" ? "内容を確認して正式提出してください" : "请确认内容后正式提交"}</small></span><ArrowRight size={20} /></button>}
@@ -310,6 +345,20 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
       </div>
       </>}
       {view === "calendar" && <SharedCalendar attendance={attendance} reports={reports} reportsReady={reportsReady} automations={automations} holidayOverrides={holidayOverrides} initialDate={initialCalendarDate} onConfirmReport={onCalendarReport} onOpenReportDate={onCalendarReportDate} notify={notify} />}
+      {view === "attendance" && unsubmittedDate && <div className="modal-backdrop" role="presentation">
+        <section className="modal" role="dialog" aria-modal="true" aria-labelledby="unsubmitted-report-title" onKeyDown={(event) => {
+          if (event.key === "Escape" && !savingUnsubmitted) setUnsubmittedDate(undefined);
+        }}>
+          <h2 id="unsubmitted-report-title">{locale === "ja" ? "日報を未提出として記録しますか？" : "将日报记录为未提交吗？"}</h2>
+          <p><strong>{formatDate(unsubmittedDate, locale === "ja" ? "ja-JP" : "zh-CN")}</strong></p>
+          <p>{unsubmittedReportReason[locale].no_memo}</p>
+          <p className="history-note">{locale === "ja" ? "理由が日報の記録に残ります。後から日報を提出できます。" : "原因将保留在日报记录中。之后仍可提交日报。"}</p>
+          <div className="modal-actions">
+            <button type="button" className="button ghost" autoFocus disabled={savingUnsubmitted} onClick={() => setUnsubmittedDate(undefined)}>{t("cancel")}</button>
+            <button type="button" className="button primary" disabled={savingUnsubmitted} onClick={() => void recordUnsubmitted()}>{savingUnsubmitted ? (locale === "ja" ? "記録中…" : "正在记录…") : (locale === "ja" ? "未提出を記録する" : "记录未提交")}</button>
+          </div>
+        </section>
+      </div>}
       {confirmingClockOut && active && !staleActive && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setConfirmingClockOut(false); }}>
         <section className="modal clock-out-modal" role="dialog" aria-modal="true" aria-labelledby="clock-out-title">
           <div className="modal-icon danger"><Clock3 size={25} /></div>

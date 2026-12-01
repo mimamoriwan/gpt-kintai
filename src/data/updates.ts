@@ -17,6 +17,41 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-01-record-daily-report-unsubmitted",
+    updatedAt: "2026-12-01T15:01:52+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "業務メモがない日の日報を未提出として記録",
+        areas: [
+          "勤怠・打刻",
+          "記録",
+          "共有業務カレンダー"
+        ],
+        changes: [
+          "業務メモがなく日報を作成できなかった日は、勤怠・打刻の案内から未提出として記録できます。"
+        ],
+        benefits: [
+          "対象日・未提出理由・記録日時を日報の記録で確認できます。後で業務内容を確認できた場合、その日の日報を作成して提出できます。"
+        ]
+      },
+      "zh-CN": {
+        title: "记录因缺少工作记录而未提交的日报",
+        areas: [
+          "考勤与打卡",
+          "记录",
+          "共享工作日历"
+        ],
+        changes: [
+          "因没有工作记录而未能生成日报时，可从考勤与打卡页面记录为未提交。"
+        ],
+        benefits: [
+          "可在日报记录中查看日期、未提交原因和记录时间。之后确认工作内容时，仍可补交当日日报。"
+        ]
+      }
+    }
+  },
+  {
     id: "2026-12-01-calendar-report-status",
     updatedAt: "2026-12-01T10:38:44+09:00",
     kind: "improvement",

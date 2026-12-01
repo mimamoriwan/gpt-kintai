@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { todayJst } from "../lib/format";
-import type { AttendanceRecord } from "../types";
+import type { AttendanceRecord, DailyReportAutomation } from "../types";
 import * as attendanceRecovery from "../lib/attendanceRecovery";
 import { HomeOperationsPage as HomePage } from "./HomeOperationsPage";
 
@@ -12,6 +12,7 @@ const apiMocks = vi.hoisted(() => ({
   clockIn: vi.fn(),
   clockOut: vi.fn(),
   correctAttendance: vi.fn(),
+  markDailyReportUnsubmitted: vi.fn(),
   watchAiUsageEvents: vi.fn()
 }));
 
@@ -37,6 +38,32 @@ afterEach(() => {
   window.sessionStorage.clear();
   i18nState.locale = "ja";
   authState.profile = { uid: "president", displayName: "社長", role: "president_viewer", active: true };
+});
+
+it("records an opted-in missing-memo day with its date and moves on to the next alert", async () => {
+  authState.profile = { uid: "employee-1", displayName: "従業員", role: "employee", active: true };
+  apiMocks.markDailyReportUnsubmitted.mockResolvedValue(undefined);
+  const rows = [
+    { id: "missing", userId: "employee-1", status: "blocked_no_memo", workDate: "2026-09-01" },
+    { id: "failed", userId: "employee-1", status: "failed", workDate: "2026-09-02" }
+  ] as DailyReportAutomation[];
+  render(<HomePage attendance={[]} reports={[]} automations={rows} holidayOverrides={[]} onReport={vi.fn()} notify={vi.fn()} />);
+
+  const trigger = screen.getByRole("button", { name: "未提出として記録" });
+  fireEvent.click(trigger);
+  let dialog = screen.getByRole("dialog", { name: "日報を未提出として記録しますか？" });
+  expect(dialog).toHaveTextContent("2026年9月1日");
+  expect(dialog).toHaveTextContent("日報メモがないため未作成");
+  fireEvent.click(within(dialog).getByRole("button", { name: "cancel" }));
+  expect(apiMocks.markDailyReportUnsubmitted).not.toHaveBeenCalled();
+
+  fireEvent.click(trigger);
+  dialog = screen.getByRole("dialog", { name: "日報を未提出として記録しますか？" });
+  fireEvent.click(within(dialog).getByRole("button", { name: "未提出を記録する" }));
+  await screen.findByText("日報の自動作成に失敗しました");
+  expect(apiMocks.markDailyReportUnsubmitted).toHaveBeenCalledTimes(1);
+  expect(apiMocks.markDailyReportUnsubmitted).toHaveBeenCalledWith("2026-09-01");
+  expect(screen.queryByRole("button", { name: "未提出として記録" })).not.toBeInTheDocument();
 });
 
 describe("HomePage president view", () => {

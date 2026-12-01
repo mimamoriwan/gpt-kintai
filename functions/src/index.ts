@@ -14,7 +14,7 @@ import { assertManualClockInTime, assertTimeRange, calendarDateRange, calendarEv
 import { generateReportInputSchema, reportRange, reportDocumentId, monthsInReportRange } from "./reportPeriod.js";
 import { resolveCompanyDay } from "./companyCalendar.js";
 import { MAX_DAILY_DRAFT_BYTES, MAX_DAILY_DRAFT_FILES, appendDailyDraftCache, assertDailyDraftAttachmentLimits, dailyDraftAttachmentContent, findDailyDraftCache, prepareDailyDraftSource, type DailyDraftCacheEntry, type DailyDraftFileSource } from "./dailyDraft.js";
-import { AUTOMATIC_REPORT_MAX_ATTEMPTS, automaticCreationMethod, dailyReportAutomationId, dailyReportDocumentId, eligibleForAutomaticReport, previousJstDate, reportIsSubmitted, type AutomaticReportTrigger } from "./dailyAutomation.js";
+import { AUTOMATIC_REPORT_MAX_ATTEMPTS, automaticCreationMethod, dailyReportAutomationId, dailyReportDocumentId, eligibleForAutomaticReport, previousJstDate, recordUnsubmittedDailyReport, reportIsSubmitted, type AutomaticReportTrigger } from "./dailyAutomation.js";
 import { completePasswordSetup, requireWorkAuth } from "./passwordChange.js";
 export { getWeeklyTodoWorkspace, getWeeklyTodoHistory, saveWeeklyTodoDraft, shareWeeklyTodo, shareWeeklyTodoReview, translateWeeklyTodoContent, addWeeklyTodoToDailyReport, addBusinessMilestonesToWeeklyTodo, reportLinkedWeeklyTodoCompletion } from "./weeklyTodo/index.js";
 import { acknowledgeDailyReportReplies } from "./reportReplies.js";
@@ -575,6 +575,20 @@ function automaticReportRef(userId: string, reportDate: string) {
   return firestore.doc(`dailyReportAutomations/${dailyReportAutomationId(userId, reportDate)}`);
 }
 
+export const markDailyReportUnsubmitted = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || !eligibleForAutomaticReport(profile)) {
+      throw new HttpsError("permission-denied", "このアカウントでは未提出を記録できません。");
+    }
+    const { reportDate } = z.strictObject({ reportDate: z.iso.date() }).parse(request.data);
+    if (reportDate > jstDate()) throw new HttpsError("invalid-argument", "未来の日付は記録できません。");
+    await recordUnsubmittedDailyReport(firestore, auth.uid, reportDate);
+    return { ok: true };
+  } catch (error) { return toHttpsError(error); }
+});
+
 async function existingDailyReport(userId: string, reportDate: string, profile: Record<string, any>) {
   const snapshot = await firestore.collection("dailyReports")
     .where("userId", "==", userId)
@@ -630,6 +644,7 @@ async function setAutomaticReportBlocked(
       transaction.get(reportRef),
       transaction.get(ref)
     ]);
+    if (currentAutomation.data()?.status === "unsubmitted") return;
     if (currentReport.exists && reportIsSubmitted(currentReport.data()?.status)) {
       transaction.set(ref, {
         userId,
@@ -680,6 +695,7 @@ async function claimAutomaticReportAttempt(
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const row = snapshot.data() || {};
+    if (row.status === "unsubmitted") return null;
     const activeLease = row.lockExpiresAt instanceof Timestamp && row.lockExpiresAt.toMillis() > Date.now();
     if (row.status === "generating" && activeLease) return null;
     const previousAttempts = resetAttempts ? 0 : Number(row.attemptCount || 0);
@@ -717,6 +733,7 @@ async function queueAutomaticReport(
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const row = snapshot.data() || {};
+    if (row.status === "unsubmitted") return false;
     const activeLease = row.lockExpiresAt instanceof Timestamp && row.lockExpiresAt.toMillis() > Date.now();
     if (row.status === "generating" && activeLease) return false;
     if (!resetAttempts && Number(row.attemptCount || 0) >= AUTOMATIC_REPORT_MAX_ATTEMPTS) return false;

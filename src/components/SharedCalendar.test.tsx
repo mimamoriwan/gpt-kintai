@@ -187,17 +187,19 @@ describe("SharedCalendar", () => {
     const hasMemoDate = "2026-11-12";
     const failedDate = "2026-11-13";
     const processingDate = "2026-11-16";
+    const recordedDate = "2026-11-17";
     const onOpenReportDate = vi.fn();
     serviceMocks.getCalendarMembers.mockResolvedValue(members);
     serviceMocks.watchCalendarEvents.mockImplementation((_profile, _from, _to, callback) => { callback([]); return vi.fn(); });
     serviceMocks.watchCalendarMemoDates.mockImplementation((_profile, _from, _to, callback) => {
-      callback(new Set([hasMemoDate, failedDate, processingDate]));
+      callback(new Set([hasMemoDate, failedDate, processingDate, recordedDate]));
       return vi.fn();
     });
     const automations = [
       { userId: "manager", workDate: hasMemoDate, status: "blocked_no_memo" },
       { userId: "manager", workDate: failedDate, status: "failed" },
       { userId: "manager", workDate: processingDate, status: "generating" },
+      { userId: "manager", workDate: recordedDate, status: "unsubmitted", unsubmittedReason: "no_memo" },
       { userId: "fang-user", workDate: noMemoDate, status: "failed" }
     ] as DailyReportAutomation[];
 
@@ -212,6 +214,10 @@ describe("SharedCalendar", () => {
     expect(onOpenReportDate).toHaveBeenLastCalledWith(hasMemoDate);
     expect(screen.getByRole("button", { name: `${formatDate(failedDate)}、AI日報の作成エラー` })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: `${formatDate(processingDate)}、AI日報を作成中` })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: `${formatDate(recordedDate)}、理由付き未提出` }));
+    expect(screen.getByText("日報メモがないため未作成")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "この日の日報を開く" }));
+    expect(onOpenReportDate).toHaveBeenLastCalledWith(recordedDate);
     expect(serviceMocks.watchCalendarMemoDates).toHaveBeenCalledWith(expect.objectContaining({ uid: "manager" }), "2026-11-01", "2026-11-20", expect.any(Function), expect.any(Function));
   });
 

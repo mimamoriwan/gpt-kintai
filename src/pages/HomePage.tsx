@@ -56,13 +56,14 @@ export function HomePage({ onSection, onAnnouncements, canManageAccounts = false
   const failed = (operations.automations || []).filter((row) => row.userId === profile?.uid && (row.status === "blocked_no_memo" || row.status === "failed") && !ownReports.some((report) => report.reportDate === row.workDate && report.status !== "provisional")).sort((a, b) => a.workDate.localeCompare(b.workDate))[0];
   const generating = (operations.automations || []).some((row) => row.userId === profile?.uid && row.workDate === today && (row.status === "queued" || row.status === "generating"));
   const todayReport = ownReports.find((row) => row.reportDate === today);
+  const todayUnsubmitted = (operations.automations || []).some((row) => row.userId === profile?.uid && row.workDate === today && row.status === "unsubmitted");
   const active = operations.attendance.find((row) => row.userId === profile?.uid && row.status === "active");
   const todayAttendance = operations.attendance.find((row) => row.userId === profile?.uid && row.workDate === today);
   const companyDay = resolveCompanyDay(today, operations.holidayOverrides.find((row) => row.date === today));
   const pending = profile ? pendingInstructionSummary(operations.instructions || [], profile.uid).pending.length : 0;
   const aiRuns = aiApiGenerationCount(monthlyAiUsageEvents(aiUsage, today.slice(0, 7)));
   const attendanceStatus = active ? (active.workDate < today ? (ja ? "前日の終業未記録" : "前一天结束时间未记录") : t("working")) : todayAttendance?.endedAt ? (ja ? "終了済み" : "已结束") : companyDay.isHoliday ? (ja ? "会社休日（予定）" : "公司休息日（计划）") : undefined;
-  const reportStatus = failed ? (ja ? "自動作成を要確認" : "请检查自动生成") : provisional ? (ja ? "確認して提出" : "确认并提交") : generating ? (ja ? "自動作成中" : "正在自动生成") : todayReport ? t("submitted") : !companyDay.isHoliday || todayAttendance ? (ja ? "本日未提出" : "今天尚未提交") : undefined;
+  const reportStatus = failed ? (ja ? "自動作成を要確認" : "请检查自动生成") : provisional ? (ja ? "確認して提出" : "确认并提交") : generating ? (ja ? "自動作成中" : "正在自动生成") : todayReport ? t("submitted") : todayUnsubmitted ? (ja ? "未提出として記録済み" : "已记录为未提交") : !companyDay.isHoliday || todayAttendance ? (ja ? "本日未提出" : "今天尚未提交") : undefined;
   function openReport() {
     if (failed && operations.onReportDate) operations.onReportDate(failed.workDate);
     else if (provisional && operations.onConfirmReport) operations.onConfirmReport(provisional);

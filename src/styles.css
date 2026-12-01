@@ -211,6 +211,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue); box-shado
 .automatic-report-alert small { color: var(--muted); font-size: calc(11px * var(--app-font-scale)); line-height: 1.6; overflow-wrap: anywhere; }
 .automatic-report-alert.error { border-color: #efcf91; background: #fff8ea; }
 .automatic-report-alert.provisional { border-color: #c9dafa; background: var(--blue-soft); }
+.automatic-report-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .report-record.is-provisional { border-color: #ead08f; background: #fffdf7; }
 .notice-card.report { color: var(--blue); border-color: #c9dafa; background: var(--blue-soft); }
 .notice-card.success { color: #14865a; border-color: #bde6d4; background: var(--green-soft); }
@@ -269,6 +270,7 @@ input:focus, select:focus, textarea:focus { border-color: var(--blue); box-shado
 :is(.calendar-report-status, .calendar-day-report-status).provisional { color: #75520b; border-color: #ead08f; background: #fff8df; }
 :is(.calendar-report-status, .calendar-day-report-status).no-memo { color: #a44145; border-color: #efc4c5; background: #fff0f0; }
 :is(.calendar-report-status, .calendar-day-report-status).missing { color: #475569; border-color: #ccd7e4; background: #f1f5f9; }
+:is(.calendar-report-status, .calendar-day-report-status).unsubmitted { color: #3d5380; border-color: #c8d4ea; background: #edf2fb; }
 :is(.calendar-report-status, .calendar-day-report-status).creating { color: #1d5fbd; border-color: #c2d9fa; background: #e8f1ff; }
 :is(.calendar-report-status, .calendar-day-report-status).failed { color: #a44145; border-color: #efc4c5; background: #fff0f0; }
 button.calendar-day-report-status { z-index: 3; min-width: 24px; min-height: 24px; justify-content: center; }
@@ -856,7 +858,8 @@ td { padding: 12px 9px; border-bottom: 1px solid #edf0f4; white-space: nowrap; }
   .mode-picker button { min-height: 71px; }
   .home-aside { margin-top: 14px; display: grid; grid-template-columns: 1fr; }
   .automatic-report-alert { grid-template-columns: auto minmax(0,1fr); }
-  .automatic-report-alert > .button { grid-column: 1 / -1; width: 100%; }
+  .automatic-report-alert > .button, .automatic-report-actions { grid-column: 1 / -1; width: 100%; }
+  .automatic-report-actions > .button { flex: 1 1 auto; }
   .recent-card { grid-column: auto; }
   .shared-calendar-card { margin-top: 14px; padding: 15px 12px; }
   .calendar-card-header { align-items: flex-start; margin-bottom: 9px; }

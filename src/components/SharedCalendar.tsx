@@ -5,6 +5,7 @@ import { useI18n } from "../i18n";
 import { CALENDAR_MEMBER_COLORS, calendarGridDays, calendarGridRange, calendarMemberColorMap, isEveryoneCalendarEvent, shiftCalendarMonth, sortCalendarEvents } from "../lib/calendar";
 import { resolveCompanyDay } from "../lib/companyCalendar";
 import { formatDate, todayJst } from "../lib/format";
+import { unsubmittedReportReason } from "../lib/unsubmittedReport";
 import { deleteCalendarEvent, getCalendarMembers, saveCalendarEvent, watchCalendarEvents, watchCalendarMemoDates } from "../services/api";
 import type { AttendanceRecord, CalendarEvent, CalendarEventInput, CalendarEventType, CalendarMember, CompanyHolidayOverride, DailyReport, DailyReportAutomation } from "../types";
 
@@ -16,6 +17,7 @@ const reportBadges = {
   provisional: { Icon: Clock3, ja: { label: "日報本人確認待ち", short: "確認" }, "zh-CN": { label: "日报待本人确认", short: "待确认" } },
   "no-memo": { Icon: FileX, ja: { label: "業務メモなし", short: "メモ無" }, "zh-CN": { label: "无工作记录", short: "无记录" } },
   missing: { Icon: ClipboardPenLine, ja: { label: "日報未提出・下書きなし", short: "未" }, "zh-CN": { label: "日报未提交・无草稿", short: "未交" } },
+  unsubmitted: { Icon: FileX, ja: { label: "理由付き未提出", short: "未提出" }, "zh-CN": { label: "已记录未提交原因", short: "已记" } },
   creating: { Icon: LoaderCircle, ja: { label: "AI日報を作成中", short: "作成中" }, "zh-CN": { label: "AI正在生成日报", short: "生成中" } },
   failed: { Icon: TriangleAlert, ja: { label: "AI日報の作成エラー", short: "要確認" }, "zh-CN": { label: "AI生成日报失败", short: "失败" } }
 } as const;
@@ -53,9 +55,9 @@ export function SharedCalendar({ attendance, reports, automations, reportsReady 
     return byDate;
   }, [profile?.uid, reports]);
   const ownAutomationByDate = useMemo(() => {
-    const byDate = new Map<string, DailyReportAutomation["status"]>();
+    const byDate = new Map<string, DailyReportAutomation>();
     for (const automation of automations ?? []) {
-      if (automation.userId === profile?.uid) byDate.set(automation.workDate, automation.status);
+      if (automation.userId === profile?.uid) byDate.set(automation.workDate, automation);
     }
     return byDate;
   }, [automations, profile?.uid]);
@@ -147,7 +149,8 @@ export function SharedCalendar({ attendance, reports, automations, reportsReady 
     const report = ownReportsByDate.get(date);
     if (report) return report.status === "provisional" ? "provisional" : "submitted";
     if (!reportsReady) return null;
-    const automation = ownAutomationByDate.get(date);
+    const automation = ownAutomationByDate.get(date)?.status;
+    if (automation === "unsubmitted") return "unsubmitted";
     if (automation === "failed") return "failed";
     if (automation === "queued" || automation === "generating") return "creating";
     if (memoDates ? !memoDates.has(date) : automation === "blocked_no_memo") return "no-memo";
@@ -157,13 +160,13 @@ export function SharedCalendar({ attendance, reports, automations, reportsReady 
   const selectedCompanyDay = resolveCompanyDay(selectedDate, holidayOverrides.find((item) => item.date === selectedDate));
   const selectedReportStatus = reportStatus(selectedDate);
   const selectedDraft = selectedReportStatus === "provisional" ? ownReportsByDate.get(selectedDate) : undefined;
-  const canOpenReportDate = selectedReportStatus === "missing" || selectedReportStatus === "no-memo" || selectedReportStatus === "failed";
+  const canOpenReportDate = selectedReportStatus === "missing" || selectedReportStatus === "no-memo" || selectedReportStatus === "failed" || selectedReportStatus === "unsubmitted";
   const selectedBadge = selectedReportStatus && reportBadges[selectedReportStatus];
-  const selectedStatusHint = selectedReportStatus === "provisional"
-    ? (locale === "ja" ? "AIによる下書きができています。内容を確認して提出できます。" : "AI草稿已生成，确认内容后即可提交。")
-    : selectedReportStatus === "missing" && memoDates?.has(selectedDate)
-      ? (locale === "ja" ? "業務メモが残っています。日報画面からAIで下書きを作成できます。" : "已有工作记录，可在日报页面用AI生成草稿。")
-      : undefined;
+  const unsubmittedReason = selectedReportStatus === "unsubmitted" && ownAutomationByDate.get(selectedDate)?.unsubmittedReason;
+  let selectedStatusHint: string | undefined;
+  if (unsubmittedReason) selectedStatusHint = unsubmittedReportReason[locale][unsubmittedReason];
+  if (selectedReportStatus === "provisional") selectedStatusHint = locale === "ja" ? "AIによる下書きができています。内容を確認して提出できます。" : "AI草稿已生成，确认内容后即可提交。";
+  if (selectedReportStatus === "missing" && memoDates?.has(selectedDate)) selectedStatusHint = locale === "ja" ? "業務メモが残っています。日報画面からAIで下書きを作成できます。" : "已有工作记录，可在日报页面用AI生成草稿。";
 
   return <>
     <section className="card shared-calendar-card" aria-labelledby="shared-calendar-title">
