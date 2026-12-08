@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-08-announcement-shared-sender-confirmation",
+    updatedAt: "2026-12-08T12:06:06+09:00",
+    kind: "fix",
+    content: {
+      ja: {
+        title: "発信したお知らせに確認済みを表示",
+        areas: ["お知らせ", "発信したお知らせ"],
+        changes: ["受信者全員の内容確認が記録されると、発信したお知らせの一覧に「確認済み」と表示します。"],
+        benefits: ["発信者は一覧で、全員が内容を確認したことを確認できます。"]
+      },
+      "zh-CN": {
+        title: "已发布的通知显示确认状态",
+        areas: ["通知", "我发布的通知"],
+        changes: ["所有收件人的确认均已记录后，已发布的通知列表会显示「已确认」。"],
+        benefits: ["发布者可以在列表中查看所有收件人是否已确认内容。"]
+      }
+    }
+  },
+  {
     id: "2026-12-01-record-daily-report-unsubmitted",
     updatedAt: "2026-12-01T15:01:52+09:00",
     kind: "feature",
