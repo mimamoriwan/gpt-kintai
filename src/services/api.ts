@@ -490,6 +490,31 @@ export async function generateReportDraft(reportDate: string, sourceLanguage: Re
   )).data;
 }
 
+export type GmailDailyReportItem = {
+  id: string;
+  source: "chatgpt" | "muse" | "claude_code";
+  kind: "report" | "resend" | "addition";
+  subject: string;
+  sentAt: string;
+  dates: string[];
+  text: string;
+  commonText: string;
+  needsDateReview: boolean;
+  superseded: boolean;
+};
+
+export type PrivateGmailDailyReports = {
+  status: "syncing" | "connected" | "reauthorize" | "error";
+  lastSuccessfulAt: string | null;
+  items: GmailDailyReportItem[];
+  unassigned: GmailDailyReportItem[];
+};
+
+export async function getDailyReportGmail(reportDate: string): Promise<PrivateGmailDailyReports | null> {
+  const call = httpsCallable<{ reportDate: string }, PrivateGmailDailyReports | null>(functions, "getDailyReportGmail");
+  return (await invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, () => call({ reportDate }))).data;
+}
+
 export type ManualClockInDetails = {
   startedAt: string;
   reason: string;

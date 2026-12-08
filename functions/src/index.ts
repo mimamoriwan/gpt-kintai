@@ -16,6 +16,7 @@ import { resolveCompanyDay } from "./companyCalendar.js";
 import { MAX_DAILY_DRAFT_BYTES, MAX_DAILY_DRAFT_FILES, appendDailyDraftCache, assertDailyDraftAttachmentLimits, dailyDraftAttachmentContent, findDailyDraftCache, prepareDailyDraftSource, type DailyDraftCacheEntry, type DailyDraftFileSource } from "./dailyDraft.js";
 import { AUTOMATIC_REPORT_MAX_ATTEMPTS, automaticCreationMethod, dailyReportAutomationId, dailyReportDocumentId, eligibleForAutomaticReport, previousJstDate, recordUnsubmittedDailyReport, reportIsSubmitted, type AutomaticReportTrigger } from "./dailyAutomation.js";
 import { completePasswordSetup, requireWorkAuth } from "./passwordChange.js";
+import { readGmailDailyReportConfig, readPrivateGmailDailyReports, syncGmailDailyReports } from "./gmailDailyReportSync.js";
 export { getWeeklyTodoWorkspace, getWeeklyTodoHistory, saveWeeklyTodoDraft, shareWeeklyTodo, shareWeeklyTodoReview, translateWeeklyTodoContent, addWeeklyTodoToDailyReport, addBusinessMilestonesToWeeklyTodo, reportLinkedWeeklyTodoCompletion } from "./weeklyTodo/index.js";
 import { acknowledgeDailyReportReplies } from "./reportReplies.js";
 export { registerAnnouncementPushDevice, unregisterAnnouncementPushDevice, testAnnouncementPushDevice, notifyNewAnnouncement } from "./announcementPushEndpoints.js";
@@ -28,6 +29,7 @@ setGlobalOptions({ region: "asia-northeast1", maxInstances: 5, memory: "256MiB" 
 
 const firestore = getFirestore();
 const openAIKey = defineSecret("OPENAI_API_KEY");
+const gmailDailyReportConfig = defineSecret("GMAIL_DAILY_REPORT_CONFIG");
 const managerRoles = new Set(["employee_manager"]);
 const viewerRoles = new Set(["employee_manager", "president_viewer"]);
 const callableOptions = {
@@ -967,6 +969,35 @@ export const automaticDailyReportDayRollover = onSchedule({
     try { await processAutomaticDailyReport(userId, reportDate, "day_rollover"); }
     catch (error) { console.error("Failed to process automatic daily report at day rollover", { userId, reportDate, error }); }
   }
+});
+
+export const syncDailyReportGmail = onSchedule({
+  schedule: "7,37 * * * *",
+  timeZone: "Asia/Tokyo",
+  region: "asia-northeast1",
+  secrets: [gmailDailyReportConfig],
+  maxInstances: 1,
+  concurrency: 1,
+  timeoutSeconds: 540
+}, async () => {
+  const config = readGmailDailyReportConfig(gmailDailyReportConfig.value());
+  if (!config) throw new Error("gmail_daily_report_configuration_invalid");
+  const owner = await getAuth().getUserByEmail(config.ownerEmail).catch(() => null);
+  if (!owner || owner.disabled) throw new Error("gmail_daily_report_owner_unavailable");
+  const profile = (await firestore.doc(`users/${owner.uid}`).get()).data();
+  if (!profile || !eligibleForAutomaticReport(profile)) throw new Error("gmail_daily_report_owner_unavailable");
+  await syncGmailDailyReports(firestore, owner.uid, config);
+});
+
+export const getDailyReportGmail = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || !eligibleForAutomaticReport(profile)) return null;
+    const { reportDate } = z.strictObject({ reportDate: z.iso.date() }).parse(request.data);
+    // There is no lookup by mailbox or user ID supplied by the request.
+    return await readPrivateGmailDailyReports(firestore, auth.uid, reportDate);
+  } catch (error) { return toHttpsError(error); }
 });
 
 export const submitDailyReport = onCall({ ...callableOptions, secrets: [openAIKey], timeoutSeconds: 120 }, async (request) => {

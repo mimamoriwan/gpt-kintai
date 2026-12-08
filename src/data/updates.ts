@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-08-gmail-ai-daily-reports",
+    updatedAt: "2026-12-08T13:28:49+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "GmailのAI日報を本人の日報に取り込む",
+        areas: ["日報"],
+        changes: ["連携したGmailの送信済みから3種類の日報を定期的に読み取り、対象日の本人用の欄に表示します。"],
+        benefits: ["翌日以降に送った日報や追加分もまとめて確認でき、必要に応じて正式日報の本文に追加できます。"]
+      },
+      "zh-CN": {
+        title: "将 Gmail 中的 AI 日报导入本人日报",
+        areas: ["日报"],
+        changes: ["定期读取关联 Gmail 已发送邮件中的三种日报，并按报告日期显示在个人专用区域。"],
+        benefits: ["可统一查看次日或之后发送的日报及补充内容，并按需添加到正式日报正文。"]
+      }
+    }
+  },
+  {
     id: "2026-12-08-announcement-shared-sender-confirmation",
     updatedAt: "2026-12-08T12:06:06+09:00",
     kind: "fix",

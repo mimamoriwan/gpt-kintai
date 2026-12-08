@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CalendarDays, FileText, Image, Link2, MapPinned, Paperclip, Pencil, Plus, Sparkles, Tags, Trash2, WandSparkles, X } from "lucide-react";
 import { useAuth } from "../auth";
 import { useI18n } from "../i18n";
+import { GmailDailyReportCard } from "../components/GmailDailyReportCard";
 import { validateFiles } from "../lib/files";
 import { formatDate, formatTime, todayJst } from "../lib/format";
 import {
@@ -147,6 +148,20 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
   }
 
   function field<K extends keyof ReportFields>(key: K, value: ReportFields[K]) { setFields((current) => ({ ...current, [key]: value })); }
+  function appendGmailReports(texts: string[], superseded: string[]) {
+    const activities = superseded.reduce(
+      (text, old) => text.replace(`\n\n${old}\n\n`, "\n\n"),
+      `\n\n${fields.activities.trim()}\n\n`
+    ).trim();
+    const additions = texts.filter((text) => !activities.includes(text));
+    const next = [activities, ...additions].filter(Boolean).join("\n\n");
+    if (next.length > 8000) {
+      notify("error", locale === "ja" ? "正式日報の本文は8,000文字までです。Gmailの原文はこの画面で確認できます。" : "正式日报正文最多 8,000 字。仍可在此查看 Gmail 原文。");
+      return;
+    }
+    field("activities", next);
+    document.getElementById("report-details")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
   function addWorkLink() {
     try {
       const next = [...workAttachments, makeLinkAttachment(workLink)];
@@ -309,6 +324,13 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
           {activeReport && <span className={`status-chip ${isProvisional ? "blue" : "amber"}`}>{isProvisional ? (locale === "ja" ? "自動作成済み・本人未確認" : "已自动生成・待本人确认") : (locale === "ja" ? "提出済み・修正中" : "已提交・修改中")}</span>}
         </div>
       </section>
+      {profile && !profile.isDemo && profile.role !== "president_viewer" && <GmailDailyReportCard
+        key={`${profile.uid}:${reportDate}`}
+        reportDate={reportDate}
+        locale={locale}
+        onAppend={appendGmailReports}
+        disabled={busy || aiBusy}
+      />}
       <WorkLogCard className={`card work-log-card${collapseMemos ? " review-memos" : ""}`} onToggle={collapseMemos ? () => resizeTextarea(workMemoRef.current) : undefined}>
         {collapseMemos ? <summary>{locale === "ja" ? "元の業務メモを表示" : "查看原始工作记录"}</summary>
           : <div className="work-log-heading"><span><Tags size={20} /><strong>{reportDate === todayJst() ? (locale === "ja" ? "今日の業務メモ" : "今天的工作记录") : (locale === "ja" ? "対象日の業務メモ" : "所选日期的工作记录")}</strong></span><small>{locale === "ja" ? "仕事のたびに短く追加できます" : "每完成一项工作即可简短记录"}</small></div>}

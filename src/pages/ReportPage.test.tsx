@@ -5,6 +5,7 @@ import { ReportPage } from "./ReportPage";
 const apiMocks = vi.hoisted(() => ({
   addWorkLog: vi.fn().mockResolvedValue("work-log-1"),
   generateReportDraft: vi.fn(),
+  getDailyReportGmail: vi.fn().mockResolvedValue(null),
   makeLinkAttachment: vi.fn(),
   removeWorkLog: vi.fn(),
   saveWorkTag: vi.fn(),
@@ -38,6 +39,48 @@ afterEach(() => {
   cleanup();
   vi.clearAllMocks();
   i18n.locale = "ja";
+});
+
+describe("ReportPage private Gmail reports", () => {
+  it("shows all three imported texts and includes them only when the owner adds them to the draft", async () => {
+    const rows = (["chatgpt", "muse", "claude_code"] as const).map((source, index) => ({
+      id: source,
+      source,
+      kind: "report",
+      subject: `送信件名 ${index}`,
+      text: [ "社内の作業", "個人の記録", "開発の作業" ][index],
+      commonText: "",
+      dates: ["2026-12-07"],
+      needsDateReview: false,
+      superseded: false
+    }));
+    apiMocks.getDailyReportGmail.mockResolvedValueOnce({ status: "connected", lastSuccessfulAt: "2026-12-08T02:00:00Z", items: rows, unassigned: [] });
+    render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
+
+    expect(await screen.findByRole("heading", { name: "Gmailから取り込んだAI日報" })).toBeVisible();
+    expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-07");
+    expect(screen.getByText("Muse")).toBeVisible();
+    const activities = screen.getByPlaceholderText("AI下書きを確認・修正するか、手入力してください");
+    fireEvent.change(activities, { target: { value: "手入力の作業" } });
+    const add = screen.getByRole("button", { name: "正式日報の本文にまとめて追加" });
+    expect(activities).toHaveValue("手入力の作業");
+
+    fireEvent.click(add);
+    const result = (activities as HTMLTextAreaElement).value;
+    for (const text of ["手入力の作業", "社内の作業", "個人の記録", "開発の作業"]) expect(result).toContain(text);
+    fireEvent.click(add);
+    expect(activities).toHaveValue(result);
+    expect(apiMocks.submitReport).not.toHaveBeenCalled();
+  });
+
+  it("does not show imports for unconfigured users or reuse another date's messages", async () => {
+    render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
+    await waitFor(() => expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-07"));
+    expect(screen.queryByRole("heading", { name: "Gmailから取り込んだAI日報" })).not.toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("日報の日付"), { target: { value: "2026-12-06" } });
+    await waitFor(() => expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-06"));
+    expect(screen.queryByRole("heading", { name: "Gmailから取り込んだAI日報" })).not.toBeInTheDocument();
+  });
 });
 
 describe("ReportPage work log attachments", () => {
