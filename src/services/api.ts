@@ -5,6 +5,7 @@ import {
   deleteDoc,
   doc,
   getDocFromServer,
+  getDocsFromServer,
   limitToLast,
   onSnapshot,
   orderBy,
@@ -13,7 +14,8 @@ import {
   setDoc,
   updateDoc,
   where,
-  type QueryConstraint
+  type QueryConstraint,
+  type Timestamp
 } from "firebase/firestore";
 import {
   getBlob,
@@ -259,6 +261,26 @@ export function watchAiUsageEvents(
     (snapshot) => callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as AuditEvent)),
     (error) => onError?.(error)
   );
+}
+
+export async function getAttendanceCorrectionTimes(recordIds: readonly string[]): Promise<Map<string, Timestamp>> {
+  const queries = [];
+  // Firestore's "in" filter supports at most 30 values per query.
+  for (let offset = 0; offset < recordIds.length; offset += 30) {
+    queries.push(getDocsFromServer(query(collection(db, "auditEvents"), where("entityId", "in", recordIds.slice(offset, offset + 30)))));
+  }
+  const latestCorrections = new Map<string, Timestamp>();
+  for (const snapshot of await Promise.all(queries)) {
+    for (const document of snapshot.docs) {
+      const event = document.data() as AuditEvent;
+      if (event.entityType !== "attendance" || event.action !== "corrected" || !event.createdAt) continue;
+      const previous = latestCorrections.get(event.entityId);
+      if (!previous || event.createdAt.toMillis() > previous.toMillis()) {
+        latestCorrections.set(event.entityId, event.createdAt);
+      }
+    }
+  }
+  return latestCorrections;
 }
 
 export function watchProducts(

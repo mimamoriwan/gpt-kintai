@@ -264,7 +264,7 @@ describe("HomePage attendance feedback", () => {
     else expect(screen.getByText("終了済み")).toBeInTheDocument();
   });
 
-  it("preserves the manual start and reason on failure and prevents simultaneous form submissions", async () => {
+  it("preserves the manual start on failure and prevents simultaneous form submissions without a reason field", async () => {
     const request = deferred<string>();
     apiMocks.clockIn.mockReturnValueOnce(request.promise).mockResolvedValueOnce("attendance-1");
     const notify = vi.fn();
@@ -272,9 +272,8 @@ describe("HomePage attendance feedback", () => {
     fireEvent.click(screen.getByRole("button", { name: "始業時刻を修正して開始" }));
     const dialog = screen.getByRole("dialog");
     const startTime = within(dialog).getByLabelText("始業時刻");
-    const reason = within(dialog).getByLabelText("修正理由");
+    expect(within(dialog).queryByLabelText("修正理由")).not.toBeInTheDocument();
     fireEvent.change(startTime, { target: { value: "2026-09-10T08:30" } });
-    fireEvent.change(reason, { target: { value: "出先で始業打刻を忘れたため" } });
 
     act(() => {
       fireEvent.submit(dialog);
@@ -283,20 +282,18 @@ describe("HomePage attendance feedback", () => {
 
     expect(apiMocks.clockIn).toHaveBeenCalledTimes(1);
     expect(startTime).toBeDisabled();
-    expect(reason).toBeDisabled();
     expect(within(dialog).getByRole("button", { name: /始業時刻を記録中/ })).toBeDisabled();
 
     await act(async () => { request.reject(new Error("通信に失敗しました。")); });
 
     expect(startTime).toHaveValue("2026-09-10T08:30");
-    expect(reason).toHaveValue("出先で始業打刻を忘れたため");
     expect(startTime).toBeEnabled();
     expect(notify).toHaveBeenCalledWith("error", "通信に失敗しました。");
     expect(notify).not.toHaveBeenCalledWith("success", expect.anything());
 
     fireEvent.submit(dialog);
     await waitFor(() => expect(apiMocks.clockIn).toHaveBeenCalledTimes(2));
-    expect(apiMocks.clockIn).toHaveBeenLastCalledWith("office", { startedAt: "2026-09-09T23:30:00.000Z", reason: "出先で始業打刻を忘れたため" });
+    expect(apiMocks.clockIn).toHaveBeenLastCalledWith("office", { startedAt: "2026-09-09T23:30:00.000Z", reason: "始業打刻を忘れたため" });
   });
 
   it("keeps missed clock-out correction locked until the previous record is completed", async () => {
@@ -305,6 +302,8 @@ describe("HomePage attendance feedback", () => {
     const previousRecord = attendanceRecord({ workDate: "2026-09-09", startedAt: Timestamp.fromDate(new Date("2026-09-09T00:00:00Z")) });
     const notify = vi.fn();
     const { rerender } = render(home([previousRecord], notify));
+    expect(screen.queryByRole("button", { name: "clockIn" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "始業時刻を修正して開始" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "終業時刻を入力" }));
     fireEvent.submit(screen.getByRole("dialog"));
 
@@ -326,18 +325,17 @@ describe("HomePage attendance feedback", () => {
     fireEvent.click(screen.getByRole("button", { name: "終業時刻を入力" }));
     const dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("endTime"), { target: { value: "2026-09-09T18:30" } });
-    fireEvent.change(within(dialog).getByLabelText("修正理由"), { target: { value: "外出先で終業打刻を忘れたため" } });
     fireEvent.submit(dialog);
 
     await waitFor(() => expect(within(dialog).getByRole("alert")).toHaveTextContent("アプリ認証"));
     expect(within(dialog).getByLabelText("endTime")).toHaveValue("2026-09-09T18:30");
-    expect(within(dialog).getByLabelText("修正理由")).toHaveValue("外出先で終業打刻を忘れたため");
+    expect(within(dialog).queryByLabelText("修正理由")).not.toBeInTheDocument();
     expect(within(dialog).getByRole("button", { name: "前日の勤務を確定" })).toBeEnabled();
     expect(within(dialog).getByRole("button", { name: "入力を保持して再読み込み" })).toBeEnabled();
     expect(notify).toHaveBeenCalledWith("error", expect.stringContaining("アプリ認証"));
     expect(notify).not.toHaveBeenCalledWith("success", expect.anything());
     expect(apiMocks.correctAttendance).toHaveBeenCalledOnce();
-    expect(apiMocks.correctAttendance).toHaveBeenCalledWith({ id: "attendance-1", startedAt: "2026-09-09T00:00:00.000Z", endedAt: "2026-09-09T09:30:00.000Z", reason: "外出先で終業打刻を忘れたため", correctionKind: "missed_clock_out" });
+    expect(apiMocks.correctAttendance).toHaveBeenCalledWith({ id: "attendance-1", startedAt: "2026-09-09T00:00:00.000Z", endedAt: "2026-09-09T09:30:00.000Z", reason: "前日の終業打刻を忘れたため", correctionKind: "missed_clock_out" });
   });
 
   it("retains a correction on explicit reload and restores it after the listener loads without submitting", async () => {
@@ -349,20 +347,19 @@ describe("HomePage attendance feedback", () => {
     const first = render(home([previousRecord]));
     fireEvent.click(screen.getByRole("button", { name: "終業時刻を入力" }));
     fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "2026-09-09T18:30" } });
-    fireEvent.change(screen.getByLabelText("修正理由"), { target: { value: "外出先で終業打刻を忘れたため" } });
     fireEvent.submit(screen.getByRole("dialog"));
     await waitFor(() => expect(screen.getByRole("button", { name: "入力を保持して再読み込み" })).toBeEnabled());
 
     fireEvent.click(screen.getByRole("button", { name: "入力を保持して再読み込み" }));
 
     expect(reload).toHaveBeenCalledOnce();
-    expect(attendanceRecovery.readMissedClockOutDraft("employee")).toMatchObject({ attendanceId: "attendance-1", endedAtLocal: "2026-09-09T18:30", reason: "外出先で終業打刻を忘れたため" });
+    expect(attendanceRecovery.readMissedClockOutDraft("employee")).toMatchObject({ attendanceId: "attendance-1", endedAtLocal: "2026-09-09T18:30" });
     first.unmount();
     const second = render(home([]));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     second.rerender(home([previousRecord]));
     expect(screen.getByLabelText("endTime")).toHaveValue("2026-09-09T18:30");
-    expect(screen.getByLabelText("修正理由")).toHaveValue("外出先で終業打刻を忘れたため");
+    expect(screen.queryByLabelText("修正理由")).not.toBeInTheDocument();
     expect(apiMocks.correctAttendance).toHaveBeenCalledOnce();
     fireEvent.change(screen.getByLabelText("endTime"), { target: { value: "2026-09-09T18:45" } });
     second.rerender(home([{ ...previousRecord }]));
@@ -408,7 +405,7 @@ describe("HomePage attendance feedback", () => {
 
   it.each(["another account", "another record", "completed record"])("does not restore a correction for %s", (mismatch) => {
     const previousRecord = attendanceRecord({ workDate: "2026-09-09", startedAt: Timestamp.fromDate(new Date("2026-09-09T00:00:00Z")) });
-    attendanceRecovery.reloadWithMissedClockOutDraft({ userId: "employee", attendanceId: "attendance-1", workDate: "2026-09-09", endedAtLocal: "2026-09-09T18:30", reason: "前日の終業打刻を忘れたため" }, vi.fn());
+    attendanceRecovery.reloadWithMissedClockOutDraft({ userId: "employee", attendanceId: "attendance-1", workDate: "2026-09-09", endedAtLocal: "2026-09-09T18:30" }, vi.fn());
     if (mismatch === "another account") authState.profile = { uid: "another-employee", displayName: "別の担当者", role: "employee", active: true };
     render(home([{ ...previousRecord,
       ...(mismatch === "another record" ? { id: "another-record" } : {}),
@@ -421,7 +418,7 @@ describe("HomePage attendance feedback", () => {
 
   it("discards a restored correction when the user cancels", () => {
     const previousRecord = attendanceRecord({ workDate: "2026-09-09", startedAt: Timestamp.fromDate(new Date("2026-09-09T00:00:00Z")) });
-    attendanceRecovery.reloadWithMissedClockOutDraft({ userId: "employee", attendanceId: "attendance-1", workDate: "2026-09-09", endedAtLocal: "2026-09-09T18:30", reason: "前日の終業打刻を忘れたため" }, vi.fn());
+    attendanceRecovery.reloadWithMissedClockOutDraft({ userId: "employee", attendanceId: "attendance-1", workDate: "2026-09-09", endedAtLocal: "2026-09-09T18:30" }, vi.fn());
     render(home([previousRecord]));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "cancel" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

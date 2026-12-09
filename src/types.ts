@@ -120,6 +120,7 @@ export interface AttendanceRecord extends DemoRecordMetadata {
   clockInRecordedAt?: Timestamp;
   manualStartReason?: string;
   corrected: boolean;
+  correctedAt?: Timestamp;
   correctionReason?: string;
   needsReview: boolean;
   scheduledDayType?: CompanyDayType;

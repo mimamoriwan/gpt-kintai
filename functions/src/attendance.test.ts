@@ -8,6 +8,8 @@ const mocks = vi.hoisted(() => ({
   where: vi.fn(),
   limit: vi.fn(),
   holidayGet: vi.fn(),
+  attendanceGet: vi.fn(),
+  batchUpdate: vi.fn(),
   create: vi.fn(),
   commit: vi.fn(),
   update: vi.fn(),
@@ -26,6 +28,7 @@ vi.mock("firebase-admin/firestore", async (importOriginal) => {
       doc: (path: string) => {
         if (path.startsWith("users/")) return { get: mocks.profileGet };
         if (path.startsWith("companyHolidayOverrides/")) return { get: mocks.holidayGet };
+        if (path === "attendance/attendance-1") return { id: "attendance-1", get: mocks.attendanceGet };
         if (path.startsWith("monthlyEvidencePackages/")) return { path };
         throw new Error(`Unexpected document: ${path}`);
       },
@@ -34,13 +37,13 @@ vi.mock("firebase-admin/firestore", async (importOriginal) => {
         if (path === "auditEvents") return { doc: () => ({ id: "audit-1" }) };
         throw new Error(`Unexpected collection: ${path}`);
       },
-      batch: () => ({ create: mocks.create, commit: mocks.commit }),
+      batch: () => ({ create: mocks.create, update: mocks.batchUpdate, commit: mocks.commit }),
       runTransaction: mocks.runTransaction
     })
   };
 });
 
-import { clockIn, clockOut } from "./index.js";
+import { clockIn, clockOut, correctAttendance } from "./index.js";
 
 const request = {
   auth: { uid: "employee-1", token: { role: "employee" } },
@@ -72,6 +75,7 @@ function expectNoAttendanceWrite() {
   expect(mocks.create).not.toHaveBeenCalled();
   expect(mocks.commit).not.toHaveBeenCalled();
   expect(mocks.update).not.toHaveBeenCalled();
+  expect(mocks.batchUpdate).not.toHaveBeenCalled();
   expect(mocks.runTransaction).not.toHaveBeenCalled();
 }
 
@@ -166,6 +170,42 @@ describe("attendance callable reads", () => {
     await expect(clockIn.run(request)).rejects.toMatchObject({ code: "already-exists" });
 
     expectNoAttendanceWrite();
+  });
+
+  it.each([false, true])("blocks the next start until the previous workday's clock-out is recorded (manual start: %s)", async (manual) => {
+    mocks.activeGet.mockResolvedValue(activeSnapshot({ workDate: "2026-09-09" }));
+    const data = manual ? { ...request.data, startedAt: "2026-09-10T00:01:00Z", reason: "始業打刻を忘れたため" } : request.data;
+
+    await expect(clockIn.run({ ...request, data })).rejects.toMatchObject({
+      code: "failed-precondition",
+      message: "前日の終業が未確定です。先に終業時刻を入力してください。"
+    });
+    expectNoAttendanceWrite();
+  });
+
+  it.each([
+    { correctionKind: "record_edit", startedAt: "2026-09-09T00:30:00Z", endedAt: undefined },
+    { correctionKind: "missed_clock_out", startedAt: "2026-09-09T00:00:00Z", endedAt: "2026-09-09T08:30:00Z" }
+  ])("stores a dedicated timestamp with ${correctionKind}", async ({ correctionKind, startedAt, endedAt }) => {
+    const before = {
+      userId: "employee-1", workDate: "2026-09-09", status: "active",
+      startedAt: Timestamp.fromDate(new Date("2026-09-09T00:00:00Z"))
+    };
+    mocks.attendanceGet.mockResolvedValue({ exists: true, data: () => before });
+
+    await expect(correctAttendance.run({
+      ...request, data: { id: "attendance-1", startedAt, endedAt, reason: "打刻忘れ", correctionKind }
+    })).resolves.toEqual({ ok: true });
+    expect(mocks.batchUpdate).toHaveBeenCalledWith(expect.objectContaining({ id: "attendance-1" }), expect.objectContaining({
+      startedAt: Timestamp.fromDate(new Date(startedAt)), corrected: true, needsReview: true,
+      correctedAt: FieldValue.serverTimestamp(), updatedAt: FieldValue.serverTimestamp(),
+      ...(endedAt ? { status: "completed", endedAt: Timestamp.fromDate(new Date(endedAt)) } : {})
+    }));
+    expect(mocks.create).toHaveBeenCalledWith({ id: "audit-1" }, expect.objectContaining({
+      reason: "打刻忘れ", createdAt: FieldValue.serverTimestamp(),
+      after: { startedAt: new Date(startedAt).toISOString(), ...(endedAt ? { endedAt: new Date(endedAt).toISOString() } : {}), correctionKind }
+    }));
+    expect(mocks.commit).toHaveBeenCalledOnce();
   });
 
   it("retains demo scope checks before clocking out", async () => {

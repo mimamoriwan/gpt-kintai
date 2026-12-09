@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { AlertTriangle, Archive, CalendarOff, CalendarRange, Check, Clock3, Download, Eye, FileText, Filter, Link2, LoaderCircle, MessageSquare, PackageSearch, Paperclip, Plus, Send, Sparkles, Trash2, UserRoundPlus, UsersRound } from "lucide-react";
+import type { Timestamp } from "firebase/firestore";
 import { useAuth } from "../auth";
 import { useI18n } from "../i18n";
 import { elapsedMinutes, formatElapsed, formatTime, monthRange, todayJst } from "../lib/format";
 import { resolveCompanyDay } from "../lib/companyCalendar";
 import { MONTHLY_AI_GENERATION_ALERT_THRESHOLD, aiApiGenerationCount, aiCacheReuseCount, aiUsageNumber, aiUsageReportDate, monthlyAiUsageEvents, summarizeAiUsage } from "../lib/aiUsage";
-import { addDailyReportComment, deactivateUser, exportMonth, getCalendarMembers, inviteUser, markReviewed, removeCompanyHolidayOverride, saveCalendarMember, saveCategory, saveCompanyHolidayOverride, watchAiUsageEvents, watchWorkLogs } from "../services/api";
+import { addDailyReportComment, deactivateUser, exportMonth, getAttendanceCorrectionTimes, getCalendarMembers, inviteUser, markReviewed, removeCompanyHolidayOverride, saveCalendarMember, saveCategory, saveCompanyHolidayOverride, watchAiUsageEvents, watchWorkLogs } from "../services/api";
 import type { AttendanceRecord, AuditEvent, CalendarMemberInput, Category, CompanyDayType, CompanyHolidayOverride, DailyReport, DailyReportAutomation, Product, ProductObservation, ProductStatus, Role, UserProfile, WorkLogEntry } from "../types";
 
 export function AdminPage({ attendance, reports, automations = [], users, categories, holidayOverrides, products, productObservations, notify }: {
@@ -36,6 +37,22 @@ export function AdminPage({ attendance, reports, automations = [], users, catego
     return watchAiUsageEvents(setAiUsageEvents);
   }, [isManager]);
   const filteredAttendance = useMemo(() => attendance.filter((item) => item.workDate >= range.from && item.workDate <= range.to && (!selectedUser || item.userId === selectedUser)), [attendance, range.from, range.to, selectedUser]);
+  const legacyCorrectionIds = useMemo(() => filteredAttendance
+    .filter((item) => item.corrected && !item.correctedAt)
+    .map((item) => item.id), [filteredAttendance]);
+  const [legacyCorrectionTimes, setLegacyCorrectionTimes] = useState(() => new Map<string, Timestamp>());
+  useEffect(() => {
+    if (!isManager || legacyCorrectionIds.length === 0) return;
+    let cancelled = false;
+    void getAttendanceCorrectionTimes(legacyCorrectionIds)
+      .then((times) => {
+        if (!cancelled) setLegacyCorrectionTimes(times);
+      })
+      .catch(() => {
+        if (!cancelled) setLegacyCorrectionTimes(new Map());
+      });
+    return () => { cancelled = true; };
+  }, [isManager, legacyCorrectionIds]);
   const filteredReports = useMemo(() => reports.filter((item) => item.status !== "provisional" && item.reportDate >= range.from && item.reportDate <= range.to && (!selectedUser || item.userId === selectedUser)), [range.from, range.to, reports, selectedUser]);
   const provisionalReports = useMemo(() => reports.filter((item) => item.status === "provisional" && item.reportDate >= range.from && item.reportDate <= range.to && (!selectedUser || item.userId === selectedUser)), [range.from, range.to, reports, selectedUser]);
   const automationProblems = useMemo(() => automations.filter((item) => (item.status === "blocked_no_memo" || item.status === "failed") && item.workDate >= range.from && item.workDate <= range.to && (!selectedUser || item.userId === selectedUser) && !reports.some((report) => report.userId === item.userId && report.reportDate === item.workDate && report.status !== "provisional")), [automations, range.from, range.to, reports, selectedUser]);
@@ -88,7 +105,42 @@ export function AdminPage({ attendance, reports, automations = [], users, catego
       <section className="card admin-filter"><Filter size={19} /><label><span>{locale === "ja" ? "対象月" : "月份"}</span><input type="month" value={month} onChange={(e) => setMonth(e.target.value)} /></label><label><span>{t("filterUser")}</span><select value={selectedUser} onChange={(e) => setSelectedUser(e.target.value)}><option value="">{t("allUsers")}</option>{users.filter((user) => user.role !== "president_viewer").map((user) => <option key={user.uid} value={user.uid}>{user.displayName}</option>)}</select></label>{isManager && <button className="button ghost backup-button" onClick={() => void backup()}><Archive size={18} />{t("backup")}<Download size={16} /></button>}</section>
       <section className="metrics-grid"><Metric icon={CalendarRange} label={t("attendanceDays")} value={`${filteredAttendance.length}${locale === "ja" ? "日" : "天"}`} tone="blue" /><Metric icon={Clock3} label={t("totalElapsed")} value={formatElapsed(totalMinutes, locale)} tone="green" /><Metric icon={FileText} label={t("reportCount")} value={`${filteredReports.length}${locale === "ja" ? "件" : "份"}`} tone="violet" /><Metric icon={Clock3} label={locale === "ja" ? "本人確認待ち" : "待本人确认"} value={`${provisionalReports.length}${locale === "ja" ? "件" : "份"}`} tone="amber" /><Metric icon={AlertTriangle} label={locale === "ja" ? "自動作成の要対応" : "自动生成待处理"} value={`${automationProblems.length}${locale === "ja" ? "件" : "条"}`} tone="amber" /><Metric icon={Clock3} label={locale === "ja" ? "要確認の勤怠" : "待确认考勤"} value={`${pendingAttendance.length}${locale === "ja" ? "件" : "条"}`} tone="amber" /><Metric icon={UsersRound} label={locale === "ja" ? "未確認の日報" : "待确认日报"} value={`${pending.length}${locale === "ja" ? "件" : "份"}`} tone="amber" /><Metric icon={PackageSearch} label={locale === "ja" ? "未確認の商品記録" : "待确认商品记录"} value={`${pendingProducts.length}${locale === "ja" ? "件" : "条"}`} tone="blue" /></section>
       <div className="admin-content-grid">
-        <section className="card"><div className="section-title"><span>{locale === "ja" ? "期間内の記録" : "期间记录"}</span><span className="tag blue">{range.from} – {range.to}</span></div><div className="table-wrap" role="region" aria-label={locale === "ja" ? "期間内の勤怠記録（左右にスクロールできます）" : "期间考勤记录（可左右滚动）"} tabIndex={0}><table><thead><tr><th>{t("displayName")}</th><th>{locale === "ja" ? "日付" : "日期"}</th><th>{locale === "ja" ? "勤務" : "方式"}</th><th>{t("startTime")}</th><th>{t("endTime")}</th><th>{t("elapsed")}</th></tr></thead><tbody>{filteredAttendance.map((item) => <tr key={item.id}><td><strong>{item.userName}</strong></td><td>{item.workDate}</td><td><span className="attendance-kind-tags">{item.holidayWork && <span className="tag amber">{locale === "ja" ? "休日勤務" : "休息日工作"}</span>}<span className="tag soft">{t(item.workMode === "home" ? "homeWork" : item.workMode)}</span></span></td><td><div className="attendance-entry-cell"><strong>{formatTime(item.startedAt)}</strong>{item.startEntryMethod === "manual" && <><span className="tag amber">{locale === "ja" ? "手入力始業" : "手动补录开始"}</span><small>{locale === "ja" ? "操作時刻" : "操作时间"}: {formatTime(item.clockInRecordedAt)}</small><small>{locale === "ja" ? "理由" : "原因"}: {item.manualStartReason || "-"}</small></>}{item.corrected && <><span className="tag amber">{locale === "ja" ? "勤怠時刻を修正" : "已修改考勤时间"}</span><small>{locale === "ja" ? "修正理由" : "修改原因"}: {item.correctionReason || "-"}</small></>}{item.needsReview && <span className="tag amber">{locale === "ja" ? "要確認" : "待确认"}</span>}{isManager && item.needsReview && <button type="button" className="button ghost" onClick={() => void reviewAttendance(item.id)}><Check size={15} />{locale === "ja" ? "確認済みにする" : "标记为已确认"}</button>}</div></td><td>{formatTime(item.endedAt)}</td><td>{formatElapsed(elapsedMinutes(item.startedAt, item.endedAt), locale)}</td></tr>)}</tbody></table>{filteredAttendance.length === 0 && <div className="empty-table">{t("noData")}</div>}</div></section>
+        <section className="card">
+          <div className="section-title"><span>{locale === "ja" ? "期間内の記録" : "期间记录"}</span><span className="tag blue">{range.from} – {range.to}</span></div>
+          <div className="table-wrap" role="region" aria-label={locale === "ja" ? "期間内の勤怠記録（左右にスクロールできます）" : "期间考勤记录（可左右滚动）"} tabIndex={0}>
+            <table>
+              <thead><tr><th>{t("displayName")}</th><th>{locale === "ja" ? "日付" : "日期"}</th><th>{locale === "ja" ? "勤務" : "方式"}</th><th>{t("startTime")}</th><th>{t("endTime")}</th><th>{t("elapsed")}</th></tr></thead>
+              <tbody>{filteredAttendance.map((item) => {
+                const correctedAt = item.correctedAt ?? legacyCorrectionTimes.get(item.id);
+                return <tr key={item.id}>
+                  <td><strong>{item.userName}</strong></td>
+                  <td>{item.workDate}</td>
+                  <td><span className="attendance-kind-tags">{item.holidayWork && <span className="tag amber">{locale === "ja" ? "休日勤務" : "休息日工作"}</span>}<span className="tag soft">{t(item.workMode === "home" ? "homeWork" : item.workMode)}</span></span></td>
+                  <td><div className="attendance-entry-cell">
+                    <strong>{formatTime(item.startedAt)}</strong>
+                    {item.startEntryMethod === "manual" && <>
+                      <span className="tag amber">{locale === "ja" ? "手入力始業" : "手动补录开始"}</span>
+                      {isManager
+                        ? <small>{locale === "ja" ? "始業の補記日時" : "上班补录时间"} <AttendanceOperationTime value={item.clockInRecordedAt} /></small>
+                        : <small>{locale === "ja" ? "操作時刻" : "操作时间"} {formatTime(item.clockInRecordedAt)}</small>}
+                      <small>{locale === "ja" ? "理由" : "原因"} {item.manualStartReason || "—"}</small>
+                    </>}
+                    {item.corrected && <>
+                      <span className="tag amber">{locale === "ja" ? "勤怠時刻を修正" : "已修改考勤时间"}</span>
+                      {isManager && <small>{locale === "ja" ? "修正日時" : "修改时间"} <AttendanceOperationTime value={correctedAt} /></small>}
+                      <small>{locale === "ja" ? "修正理由" : "修改原因"} {item.correctionReason || "—"}</small>
+                    </>}
+                    {item.needsReview && <span className="tag amber">{locale === "ja" ? "要確認" : "待确认"}</span>}
+                    {isManager && item.needsReview && <button type="button" className="button ghost" onClick={() => void reviewAttendance(item.id)}><Check size={15} />{locale === "ja" ? "確認済みにする" : "标记为已确认"}</button>}
+                  </div></td>
+                  <td>{formatTime(item.endedAt)}</td>
+                  <td>{formatElapsed(elapsedMinutes(item.startedAt, item.endedAt), locale)}</td>
+                </tr>;
+              })}</tbody>
+            </table>
+            {filteredAttendance.length === 0 && <div className="empty-table">{t("noData")}</div>}
+          </div>
+        </section>
         <section className="card review-panel"><div className="section-title"><span>{locale === "ja" ? "提出済みの日報" : "已提交日报"}</span><span className="count-badge">{filteredReports.length}</span></div>{filteredReports.map((report) => <article key={report.id}><div><strong>{report.userName}</strong><small>{report.reportDate}{report.destinations ? ` · ${report.destinations}` : ""}</small><p>{report.translatedFields?.activities || report.activities}</p><span className="review-row-meta"><span className={`status-chip ${report.reviewStatus === "reviewed" || report.reviewStatus === "not_required" ? "green" : "amber"}`}>{reviewStatusLabel(report.reviewStatus, locale)}</span>{Boolean(report.comments?.length) && <span className="report-comment-count"><MessageSquare size={13} />{report.comments?.length}</span>}</span></div><button className="button ghost review-open-button" onClick={() => setReviewingReport(report)}><Eye size={16} />{locale === "ja" ? "確認・コメント" : "查看并评论"}</button></article>)}{filteredReports.length === 0 && <div className="empty-compact"><FileText size={22} />{t("noData")}</div>}</section>
       </div>
       {(provisionalReports.length > 0 || automationProblems.length > 0) && <section className="card automatic-report-admin-panel"><div className="section-title"><span>{locale === "ja" ? "日報自動作成の要対応" : "日报自动生成待处理"}</span><span className="count-badge">{provisionalReports.length + automationProblems.length}</span></div><div className="automatic-report-admin-list">{provisionalReports.map((report) => <article key={`provisional-${report.id}`}><span className="status-chip amber">{locale === "ja" ? "本人確認待ち" : "待本人确认"}</span><strong>{report.userName}</strong><small>{report.reportDate}</small></article>)}{automationProblems.map((item) => <article key={`automation-${item.id}`}><span className="status-chip amber">{item.status === "blocked_no_memo" ? (locale === "ja" ? "メモなし" : "无工作记录") : (locale === "ja" ? "生成失敗" : "生成失败")}</span><strong>{item.userName}</strong><small>{item.workDate} · {item.lastError || "-"}</small></article>)}</div></section>}
@@ -102,6 +154,12 @@ export function AdminPage({ attendance, reports, automations = [], users, catego
       {activeReviewingReport && <ReportReviewModal report={activeReviewingReport} isManager={isManager} onClose={() => setReviewingReport(null)} onReviewed={() => void review(activeReviewingReport.id)} notify={notify} />}
     </div>
   );
+}
+
+function AttendanceOperationTime({ value }: { value?: Timestamp }) {
+  if (!value) return <>—</>;
+  const date = value.toDate();
+  return <time dateTime={date.toISOString()}>{todayJst(date)} {formatTime(date)}</time>;
 }
 
 function AiUsageSection({ locale, month, events, rows, users, apiRuns, cacheReuses, inputTokens, outputTokens, alert, displayNameLabel }: {

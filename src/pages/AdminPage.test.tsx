@@ -1,13 +1,15 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Timestamp } from "firebase/firestore";
 import { todayJst } from "../lib/format";
-import type { DailyReport } from "../types";
+import type { AttendanceRecord, DailyReport } from "../types";
 import { AdminPage } from "./AdminPage";
 
 const apiMocks = vi.hoisted(() => ({
   addDailyReportComment: vi.fn(),
   deactivateUser: vi.fn(),
   exportMonth: vi.fn(),
+  getAttendanceCorrectionTimes: vi.fn(),
   getCalendarMembers: vi.fn(),
   inviteUser: vi.fn(),
   markReviewed: vi.fn(),
@@ -39,6 +41,30 @@ afterEach(() => {
   authState.profile.uid = "manager-1";
   authState.profile.role = "employee_manager";
   authState.profile.displayName = "管理担当";
+});
+
+it("shows actual entry and correction dates independently of later review, including legacy corrections", async () => {
+  const date = `${todayJst().slice(0, 7)}-01`;
+  const timestamp = (day: number, time: string) => Timestamp.fromDate(new Date(date.replace(/01$/, String(day).padStart(2, "0")) + `T${time}Z`));
+  const record: AttendanceRecord = {
+    id: "current", userId: "employee-1", userName: "担当者", workDate: date,
+    workMode: "office", status: "completed", startedAt: timestamp(1, "00:00:00"), endedAt: timestamp(1, "09:00:00"),
+    startEntryMethod: "manual", clockInRecordedAt: timestamp(1, "00:15:00"), manualStartReason: "打刻忘れ",
+    corrected: true, correctedAt: timestamp(2, "02:30:00"), correctionReason: "打刻忘れ",
+    needsReview: false, reviewedAt: timestamp(3, "06:00:00"), createdAt: timestamp(1, "00:15:00"), updatedAt: timestamp(3, "06:00:00")
+  };
+  apiMocks.getAttendanceCorrectionTimes.mockResolvedValue(new Map([["legacy", timestamp(2, "03:15:00")]]));
+  render(<AdminPage
+    attendance={[record, { ...record, id: "legacy", userName: "過去の担当者", correctedAt: undefined, startEntryMethod: "realtime" }]}
+    reports={[]} users={[]} categories={[]} holidayOverrides={[]} products={[]} productObservations={[]} notify={vi.fn()}
+  />);
+
+  const currentRow = within(screen.getByText("担当者").closest("tr")!);
+  expect(currentRow.getByText(`${date} 09:15`)).toHaveAttribute("datetime", timestamp(1, "00:15:00").toDate().toISOString());
+  expect(currentRow.getByText(`${date.slice(0, -2)}02 11:30`)).toHaveAttribute("datetime", timestamp(2, "02:30:00").toDate().toISOString());
+  expect(currentRow.queryByText(/15:00/)).not.toBeInTheDocument();
+  expect(await screen.findByText(`${date.slice(0, -2)}02 12:15`)).toBeInTheDocument();
+  expect(apiMocks.getAttendanceCorrectionTimes).toHaveBeenCalledWith(["legacy"]);
 });
 
 describe("AdminPage AI usage", () => {

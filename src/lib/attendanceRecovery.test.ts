@@ -3,7 +3,7 @@ import { clearMissedClockOutDraft, readMissedClockOutDraft, reloadWithMissedCloc
 
 const draft = {
   userId: "employee", attendanceId: "attendance-1", workDate: "2026-09-11",
-  endedAtLocal: "2026-09-11T18:30", reason: "前日の終業打刻を忘れたため"
+  endedAtLocal: "2026-09-11T18:30"
 };
 
 describe("missed clock-out reload recovery", () => {
@@ -51,7 +51,7 @@ describe("missed clock-out reload recovery", () => {
     expect(reload).not.toHaveBeenCalled();
   });
 
-  it.each([{ reason: "x".repeat(5001) }, { workDate: "invalid" }])("does not reload if the retained input cannot be restored", (invalidFields) => {
+  it.each([{ endedAtLocal: "x".repeat(33) }, { workDate: "invalid" }])("does not reload if the retained input cannot be restored", (invalidFields) => {
     const reload = vi.fn();
     expect(reloadWithMissedClockOutDraft({ ...draft, ...invalidFields }, reload)).toBe(false);
     expect(reload).not.toHaveBeenCalled();

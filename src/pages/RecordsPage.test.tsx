@@ -1,8 +1,9 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Timestamp } from "firebase/firestore";
 import { todayJst } from "../lib/format";
-import type { DailyReport, DailyReportAutomation } from "../types";
+import { correctAttendance } from "../services/api";
+import type { AttendanceRecord, DailyReport, DailyReportAutomation } from "../types";
 import { RecordsPage } from "./RecordsPage";
 
 vi.mock("../auth", () => ({
@@ -19,6 +20,39 @@ vi.mock("../services/api", () => ({
 }));
 
 afterEach(cleanup);
+
+it.each([false, true])("submits a personal correction with or without a custom reason (%s)", async (otherReason) => {
+  vi.mocked(correctAttendance).mockReset().mockResolvedValue(undefined);
+  const date = `${todayJst().slice(0, 7)}-01`;
+  const startedAt = Timestamp.fromDate(new Date(`${date}T00:00:38Z`));
+  const endedAt = Timestamp.fromDate(new Date(`${date}T09:30:28Z`));
+  const record: AttendanceRecord = {
+    id: "attendance-1", userId: "employee-1", userName: "担当者", workDate: date,
+    workMode: "office", status: "completed", startedAt, endedAt, corrected: false, needsReview: false,
+    createdAt: startedAt, updatedAt: endedAt
+  };
+  render(<RecordsPage attendance={[record]} reports={[]} categories={[]} onEditReport={vi.fn()} notify={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: "勤怠 1" }));
+  fireEvent.click(screen.getByRole("button", { name: "correction" }));
+  const dialog = within(screen.getByRole("dialog"));
+  expect(dialog.queryByLabelText("correctionReason")).not.toBeInTheDocument();
+  expect(dialog.getByRole("button", { name: "save" })).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText("endTime"), { target: { value: `${date}T18:00` } });
+  if (otherReason) {
+    fireEvent.change(dialog.getByLabelText("修正の種類"), { target: { value: "other" } });
+    expect(dialog.getByRole("button", { name: "save" })).toBeDisabled();
+    fireEvent.change(dialog.getByLabelText("correctionReason"), { target: { value: "時刻の入力誤り" } });
+  }
+  fireEvent.click(dialog.getByRole("button", { name: "save" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(correctAttendance).toHaveBeenCalledWith({
+    id: "attendance-1",
+    startedAt: `${date}T00:00:38.000Z`,
+    endedAt: `${date}T09:00:00.000Z`,
+    reason: otherReason ? "時刻の入力誤り" : "打刻忘れ",
+    correctionKind: "record_edit"
+  });
+});
 
 it("shows the signed-in user's recorded reason and removes the duplicate row after submission", () => {
   const date = `${todayJst().slice(0, 7)}-01`;

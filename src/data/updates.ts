@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-09-attendance-forgotten-punch",
+    updatedAt: "2026-12-09T09:33:30+09:00",
+    kind: "improvement",
+    content: {
+      ja: {
+        title: "打刻忘れを時刻の入力だけで修正",
+        areas: ["勤怠・打刻", "記録", "管理ダッシュボード"],
+        changes: ["本人の打刻忘れを修正するときの理由記入欄を省きます。管理画面で実際に補記・修正した日時を表示します。"],
+        benefits: ["実際の始業・終業時刻を入力して打刻忘れを修正でき、管理担当者は勤務時刻と修正した日時を確認できます。"]
+      },
+      "zh-CN": {
+        title: "忘记打卡时仅需输入实际时间即可补录",
+        areas: ["考勤与打卡", "记录", "管理仪表板"],
+        changes: ["本人补录忘记的打卡时无需填写原因。管理页面显示实际补录和修改的日期与时间。"],
+        benefits: ["可输入实际上下班时间补录考勤，管理员可分别查看工作时间和修改时间。"]
+      }
+    }
+  },
+  {
     id: "2026-12-08-gmail-ai-daily-reports",
     updatedAt: "2026-12-08T13:28:49+09:00",
     kind: "feature",

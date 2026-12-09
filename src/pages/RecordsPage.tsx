@@ -69,12 +69,18 @@ function AttendanceCorrectionModal({ record, onClose, notify }: { record: Attend
   const isCompleted = record.status === "completed" || Boolean(record.endedAt);
   const minDateTime = `${record.workDate}T00:00`;
   const maxDateTime = record.workDate === todayJst() ? toLocalInput(new Date()) : `${record.workDate}T23:59`;
-  const [start, setStart] = useState(toLocalInput(record.startedAt.toDate()));
-  const [end, setEnd] = useState(record.endedAt ? toLocalInput(record.endedAt.toDate()) : "");
+  const initialStart = toLocalInput(record.startedAt.toDate());
+  const initialEnd = record.endedAt ? toLocalInput(record.endedAt.toDate()) : "";
+  const [start, setStart] = useState(initialStart);
+  const [end, setEnd] = useState(initialEnd);
+  const [forgottenPunch, setForgottenPunch] = useState(true);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
+  const canSave = !busy && (start !== initialStart || end !== initialEnd) && (forgottenPunch || reason.trim().length >= 3);
+
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (!canSave) return;
     if (!start) {
       notify("error", locale === "ja" ? "始業時刻を入力してください。" : "请输入开始时间。");
       return;
@@ -87,8 +93,8 @@ function AttendanceCorrectionModal({ record, onClose, notify }: { record: Attend
       notify("error", locale === "ja" ? "始業・終業時刻は勤務日と同じ日付で入力してください。" : "开始和结束时间必须与考勤日期相同。");
       return;
     }
-    const startDate = jstInputToDate(start);
-    const endDate = end ? jstInputToDate(end) : undefined;
+    const startDate = start === initialStart ? record.startedAt.toDate() : jstInputToDate(start);
+    const endDate = end === initialEnd ? record.endedAt?.toDate() : jstInputToDate(end);
     if (!Number.isFinite(startDate.getTime()) || (endDate && !Number.isFinite(endDate.getTime()))) {
       notify("error", locale === "ja" ? "正しい日時を入力してください。" : "请输入正确的日期和时间。");
       return;
@@ -102,11 +108,40 @@ function AttendanceCorrectionModal({ record, onClose, notify }: { record: Attend
       return;
     }
     setBusy(true);
-    try { await correctAttendance({ id: record.id, startedAt: startDate.toISOString(), endedAt: isCompleted && endDate ? endDate.toISOString() : undefined, reason, correctionKind: "record_edit" }); notify("success", t("success")); onClose(); }
+    try {
+      await correctAttendance({
+        id: record.id,
+        startedAt: startDate.toISOString(),
+        endedAt: isCompleted ? endDate?.toISOString() : undefined,
+        reason: forgottenPunch ? (locale === "ja" ? "打刻忘れ" : "忘记打卡") : reason.trim(),
+        correctionKind: "record_edit"
+      });
+      notify("success", t("success"));
+      onClose();
+    }
     catch (error) { notify("error", error instanceof Error ? error.message : t("error")); }
     finally { setBusy(false); }
   }
-  return <div className="modal-backdrop"><form className="modal" onSubmit={submit}><h2>{t("correction")}</h2><label><span>{t("startTime")}</span><input type="datetime-local" value={start} min={minDateTime} max={maxDateTime} onChange={(e) => setStart(e.target.value)} required /></label><label><span>{t("endTime")}</span><input type="datetime-local" value={end} min={minDateTime} max={maxDateTime} onChange={(e) => setEnd(e.target.value)} disabled={!isCompleted} required={isCompleted} /></label>{!isCompleted && <p className="history-note">{locale === "ja" ? "終業前は終業時刻を修正できません。先にホーム画面で終業してください。" : "下班前不能修改下班时间。请先在首页完成下班打卡。"}</p>}<label><span>{t("correctionReason")}</span><textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={locale === "ja" ? "通信不良のため後から入力" : "因网络问题稍后补录"} required minLength={3} /></label><p className="history-note">{locale === "ja" ? "修正前の時刻・修正者・理由は履歴として保存されます。" : "修改前的时间、修改人和原因将保存在历史记录中。"}</p><div className="modal-actions"><button type="button" className="button ghost" onClick={onClose}>{t("cancel")}</button><button className="button primary" disabled={busy}>{busy ? "…" : t("save")}</button></div></form></div>;
+  return <div className="modal-backdrop">
+    <form className="modal" role="dialog" aria-modal="true" aria-labelledby="attendance-correction-title" onSubmit={submit}>
+      <h2 id="attendance-correction-title">{t("correction")}</h2>
+      <label><span>{t("startTime")}</span><input type="datetime-local" value={start} min={minDateTime} max={maxDateTime} onChange={(e) => setStart(e.target.value)} disabled={busy} required /></label>
+      <label><span>{t("endTime")}</span><input type="datetime-local" value={end} min={minDateTime} max={maxDateTime} onChange={(e) => setEnd(e.target.value)} disabled={busy || !isCompleted} required={isCompleted} /></label>
+      {!isCompleted && <p className="history-note">{locale === "ja" ? "終業前は終業時刻を修正できません。先に勤怠・打刻画面で終業してください。" : "下班前不能修改结束时间。请先在考勤与打卡页面完成下班打卡。"}</p>}
+      <label><span>{locale === "ja" ? "修正の種類" : "修改类型"}</span>
+        <select value={forgottenPunch ? "forgotten" : "other"} onChange={(event) => setForgottenPunch(event.target.value === "forgotten")} disabled={busy}>
+          <option value="forgotten">{locale === "ja" ? "打刻忘れ" : "忘记打卡"}</option>
+          <option value="other">{locale === "ja" ? "その他の修正" : "其他修改"}</option>
+        </select>
+      </label>
+      {!forgottenPunch && <label><span>{t("correctionReason")}</span><textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} disabled={busy} required minLength={3} maxLength={500} /></label>}
+      <p className="history-note">{locale === "ja" ? "修正前の時刻・修正者・修正日時は履歴に残ります。" : "修改前的时间、修改人和修改时间将保留在历史记录中。"}</p>
+      <div className="modal-actions">
+        <button type="button" className="button ghost" onClick={onClose} disabled={busy}>{t("cancel")}</button>
+        <button className="button primary" type="submit" disabled={!canSave}>{busy ? "…" : t("save")}</button>
+      </div>
+    </form>
+  </div>;
 }
 
 function jstInputToDate(value: string): Date {

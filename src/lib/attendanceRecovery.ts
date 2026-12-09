@@ -6,7 +6,6 @@ export type MissedClockOutDraft = {
   attendanceId: string;
   workDate: string;
   endedAtLocal: string;
-  reason: string;
   savedAt: number;
 };
 
@@ -18,7 +17,6 @@ export function readMissedClockOutDraft(userId: string): MissedClockOutDraft | n
     if (!draft || typeof draft.userId !== "string" || typeof draft.attendanceId !== "string"
       || typeof draft.workDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(draft.workDate)
       || typeof draft.endedAtLocal !== "string" || draft.endedAtLocal.length > 32
-      || typeof draft.reason !== "string" || draft.reason.length > 5000
       || typeof draft.savedAt !== "number" || !Number.isFinite(draft.savedAt)
       || Date.now() < draft.savedAt || Date.now() - draft.savedAt > maxDraftAgeMs) {
       window.sessionStorage.removeItem(storageKey);

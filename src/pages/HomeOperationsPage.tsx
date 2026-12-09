@@ -33,13 +33,11 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
   const [startingHolidayWork, setStartingHolidayWork] = useState(false);
   const [correctingMissedClockOut, setCorrectingMissedClockOut] = useState(false);
   const [missedEndTime, setMissedEndTime] = useState("");
-  const [missedReason, setMissedReason] = useState("");
   const [missedAppCheckError, setMissedAppCheckError] = useState<unknown>(null);
   const [missedRecoveryStorageFailed, setMissedRecoveryStorageFailed] = useState(false);
   const restoredMissedDraft = useRef<string | null>(null);
   const [manualClockInOpen, setManualClockInOpen] = useState(false);
   const [manualStartTime, setManualStartTime] = useState("");
-  const [manualStartReason, setManualStartReason] = useState("");
   const [aiUsageEvents, setAiUsageEvents] = useState<AuditEvent[]>([]);
   const [unsubmittedDate, setUnsubmittedDate] = useState<string>();
   const [savingUnsubmitted, setSavingUnsubmitted] = useState(false);
@@ -58,7 +56,6 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
     setAwaitingAttendance(null);
     setCorrectingMissedClockOut(false);
     setMissedEndTime("");
-    setMissedReason("");
     setMissedAppCheckError(null);
     setMissedRecoveryStorageFailed(false);
     restoredMissedDraft.current = null;
@@ -98,7 +95,6 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
     if (staleActive?.id !== draft.attendanceId || restoredMissedDraft.current === recoveryId) return;
     restoredMissedDraft.current = recoveryId;
     setMissedEndTime(draft.endedAtLocal);
-    setMissedReason(draft.reason);
     setCorrectingMissedClockOut(true);
   }, [attendance, profile?.uid, staleActive?.id, today, view]);
   const todayRecord = attendance.find((item) => item.userId === profile?.uid && item.workDate === today);
@@ -165,16 +161,18 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
 
   function openManualClockIn() {
     setManualStartTime(toJstDateTimeLocal(new Date()));
-    setManualStartReason(locale === "ja" ? "始業打刻を忘れたため" : "因忘记记录开始时间");
     setManualClockInOpen(true);
   }
 
   async function startWorkManually() {
-    if (!manualStartTime || manualStartReason.trim().length < 3) return;
+    if (!manualStartTime) return;
     const writeVersion = beginAttendanceSave("start");
     if (writeVersion === null) return;
     try {
-      const id = await clockIn(mode, { startedAt: jstLocalToIso(manualStartTime), reason: manualStartReason.trim() });
+      const id = await clockIn(mode, {
+        startedAt: jstLocalToIso(manualStartTime),
+        reason: locale === "ja" ? "始業打刻を忘れたため" : "因忘记记录开始时间"
+      });
       if (writeVersion !== attendanceWriteVersion.current) return;
       setAwaitingAttendance({ id, userId: profile!.uid, completed: false });
       setManualClockInOpen(false);
@@ -208,7 +206,6 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
   function openMissedClockOut() {
     if (!staleActive) return;
     setMissedEndTime(suggestedEndTime(staleActive));
-    setMissedReason(locale === "ja" ? "前日の終業打刻を忘れたため" : "因忘记记录前一天的结束时间");
     setMissedAppCheckError(null);
     setMissedRecoveryStorageFailed(false);
     setCorrectingMissedClockOut(true);
@@ -227,14 +224,13 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
       userId: staleActive.userId,
       attendanceId: staleActive.id,
       workDate: staleActive.workDate,
-      endedAtLocal: missedEndTime,
-      reason: missedReason
+      endedAtLocal: missedEndTime
     });
     setMissedRecoveryStorageFailed(!retained);
   }
 
   async function resolveMissedClockOut() {
-    if (!staleActive || !missedEndTime || missedReason.trim().length < 3) return;
+    if (!staleActive || !missedEndTime) return;
     const writeVersion = beginAttendanceSave("correction");
     if (writeVersion === null) return;
     setMissedAppCheckError(null);
@@ -244,7 +240,7 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
         id: staleActive.id,
         startedAt: staleActive.startedAt.toDate().toISOString(),
         endedAt: jstLocalToIso(missedEndTime),
-        reason: missedReason.trim(),
+        reason: locale === "ja" ? "前日の終業打刻を忘れたため" : "因忘记记录前一天的结束时间",
         correctionKind: "missed_clock_out"
       });
       if (writeVersion !== attendanceWriteVersion.current) return;
@@ -380,24 +376,22 @@ export function HomeOperationsPage({ attendance, reports, reportsReady, automati
           <div className="missed-clockout-modal-title"><span className="modal-icon warning"><AlertTriangle size={24} /></span><div><h2 id="missed-clockout-title">{locale === "ja" ? "前日の終業時刻を入力" : "输入前一天的结束时间"}</h2><p>{locale === "ja" ? "開始から8時間後を候補として表示しています。実際に仕事を終えた時刻へ直してください。" : "暂以开始8小时后为候选时间，请修改为实际结束时间。"}</p></div></div>
           {missedAppCheckError !== null && <div className="attendance-sync-recovery" role="alert">
             <p>{attendanceErrorMessage(missedAppCheckError, locale, t("error"))}</p>
-            <p>{locale === "ja" ? "入力した終業時刻と修正理由を保持して、画面を再読み込みできます。再読み込み後、内容を確認してもう一度確定してください。" : "可以保留结束时间和修改原因后刷新页面。刷新后，请确认内容并再次提交。"}</p>
-            {missedRecoveryStorageFailed && <p>{locale === "ja" ? "このブラウザでは入力内容を一時保存できませんでした。画面は再読み込みしていません。終業時刻と修正理由を控えてから、ブラウザで再読み込みしてください。" : "此浏览器无法暂存输入内容，因此尚未刷新页面。请先记录结束时间和修改原因，再通过浏览器刷新页面。"}</p>}
+            <p>{locale === "ja" ? "入力した終業時刻を保持して、画面を再読み込みできます。再読み込み後、時刻を確認してもう一度確定してください。" : "可以保留结束时间后刷新页面。刷新后，请确认时间并再次提交。"}</p>
+            {missedRecoveryStorageFailed && <p>{locale === "ja" ? "このブラウザでは入力した時刻を一時保存できませんでした。画面は再読み込みしていません。終業時刻を控えてから、ブラウザで再読み込みしてください。" : "此浏览器无法暂存输入的时间，因此尚未刷新页面。请先记下结束时间，再通过浏览器刷新页面。"}</p>}
             <button className="button secondary" type="button" disabled={busy} onClick={reloadMissedClockOut}>{locale === "ja" ? "入力を保持して再読み込み" : "保留输入并刷新"}</button>
           </div>}
           <div className="clock-out-times missed"><span><small>{t("startTime")}</small><strong>{formatTime(staleActive.startedAt)}</strong></span><ArrowRight size={18} /><span><small>{locale === "ja" ? "対象日" : "日期"}</small><strong>{staleActive.workDate.replaceAll("-", "/")}</strong></span></div>
           <label><span>{t("endTime")}</span><input type="datetime-local" value={missedEndTime} disabled={busy} min={toJstDateTimeLocal(staleActive.startedAt.toDate())} max={toJstDateTimeLocal(new Date())} onChange={(event) => setMissedEndTime(event.target.value)} required /></label>
-          <label><span>{locale === "ja" ? "修正理由" : "修改原因"}</span><textarea rows={3} value={missedReason} disabled={busy} onChange={(event) => setMissedReason(event.target.value)} minLength={3} required /></label>
-          <p className="history-note">{locale === "ja" ? "入力した時刻・修正者・理由は変更履歴に保存され、管理画面では再確認が必要と表示されます。" : "输入时间、修改人和原因会保存在修改记录中，并在管理页面显示为需要复核。"}</p>
-          <div className="modal-actions"><button className="button ghost" type="button" disabled={busy} onClick={closeMissedClockOut}>{t("cancel")}</button><button className="button primary" type="submit" disabled={busy || !missedEndTime || missedReason.trim().length < 3} aria-busy={busy} aria-label={busy ? saveProgress : undefined}>{busy ? savingModalButtonContent : locale === "ja" ? "前日の勤務を確定" : "确认前一天考勤"}</button></div>
+          <p className="history-note">{locale === "ja" ? "終業の打刻忘れとして、入力した時刻と修正日時を記録します。" : "以忘记下班打卡补录，并记录输入的结束时间和修改时间。"}</p>
+          <div className="modal-actions"><button className="button ghost" type="button" disabled={busy} onClick={closeMissedClockOut}>{t("cancel")}</button><button className="button primary" type="submit" disabled={busy || !missedEndTime} aria-busy={busy} aria-label={busy ? saveProgress : undefined}>{busy ? savingModalButtonContent : locale === "ja" ? "前日の勤務を確定" : "确认前一天考勤"}</button></div>
         </form>
       </div>}
       {manualClockInOpen && !active && !todayRecord && <div className="modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !busy) setManualClockInOpen(false); }}>
         <form className="modal manual-clockin-modal" role="dialog" aria-modal="true" aria-labelledby="manual-clockin-title" onSubmit={(event) => { event.preventDefault(); void startWorkManually(); }}>
-          <div className="missed-clockout-modal-title"><span className="modal-icon warning"><Clock3 size={24} /></span><div><h2 id="manual-clockin-title">{locale === "ja" ? "始業時刻を修正して開始" : "修改开始时间后开始"}</h2><p>{locale === "ja" ? "始業打刻を忘れた場合に、当日の実際の始業時刻と修正理由を入力します。" : "忘记打卡时，请输入当天实际开始工作的时间和修改原因。"}</p></div></div>
+          <div className="missed-clockout-modal-title"><span className="modal-icon warning"><Clock3 size={24} /></span><div><h2 id="manual-clockin-title">{locale === "ja" ? "始業時刻を修正して開始" : "修改开始时间后开始"}</h2><p>{locale === "ja" ? "当日の実際の始業時刻を入力してください。" : "请输入当天实际开始工作的时间。"}</p></div></div>
           <label><span>{locale === "ja" ? "始業時刻" : "开始时间"}</span><input type="datetime-local" value={manualStartTime} disabled={busy} min={`${today}T00:00`} max={toJstDateTimeLocal(new Date())} onChange={(event) => setManualStartTime(event.target.value)} required /></label>
-          <label><span>{locale === "ja" ? "修正理由" : "修改原因"}</span><textarea rows={3} value={manualStartReason} disabled={busy} onChange={(event) => setManualStartReason(event.target.value)} minLength={3} required /></label>
-          <p className="history-note">{locale === "ja" ? "入力した始業時刻と理由は記録として保存されます。" : "输入的开始时间和原因会作为记录保存。"}</p>
-          <div className="modal-actions"><button className="button ghost" type="button" disabled={busy} onClick={() => setManualClockInOpen(false)}>{t("cancel")}</button><button className="button primary" type="submit" disabled={busy || !manualStartTime || manualStartReason.trim().length < 3} aria-busy={busy} aria-label={busy ? saveProgress : undefined}>{busy ? savingModalButtonContent : locale === "ja" ? "この時刻で始業" : "按此时间开始"}</button></div>
+          <p className="history-note">{locale === "ja" ? "始業の打刻忘れとして、入力した時刻と補記日時を記録します。" : "以忘记上班打卡补录，并记录输入的开始时间和补录时间。"}</p>
+          <div className="modal-actions"><button className="button ghost" type="button" disabled={busy} onClick={() => setManualClockInOpen(false)}>{t("cancel")}</button><button className="button primary" type="submit" disabled={busy || !manualStartTime} aria-busy={busy} aria-label={busy ? saveProgress : undefined}>{busy ? savingModalButtonContent : locale === "ja" ? "この時刻で始業" : "按此时间开始"}</button></div>
         </form>
       </div>}
     </div>

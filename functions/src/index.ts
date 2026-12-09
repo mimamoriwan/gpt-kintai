@@ -314,14 +314,16 @@ export const correctAttendance = onCall(callableOptions, async (request) => {
     const workDate = String(before.workDate || "");
     if (jstDate(start) !== workDate || (end && jstDate(end) !== workDate)) throw new HttpsError("invalid-argument", "始業・終業時刻は勤務日と同じ日付で入力してください。");
     const finalCompleted = wasCompleted || missedClockOut;
+    const correctedAt = FieldValue.serverTimestamp();
     const after: Record<string, any> = {
       startedAt: Timestamp.fromDate(start),
       corrected: true,
+      correctedAt,
       correctionReason: input.reason,
       needsReview: true,
       reviewedAt: FieldValue.delete(),
       reviewedBy: FieldValue.delete(),
-      updatedAt: FieldValue.serverTimestamp()
+      updatedAt: correctedAt
     };
     if (finalCompleted && end) {
       after.endedAt = Timestamp.fromDate(end);
@@ -330,7 +332,7 @@ export const correctAttendance = onCall(callableOptions, async (request) => {
     const batch = firestore.batch();
     batch.update(ref, after);
     const audit = firestore.collection("auditEvents").doc();
-    batch.create(audit, { actorId: auth.uid, subjectUserId: before.userId, entityType: "attendance", entityId: input.id, action: "corrected", reason: input.reason, before: serializable(before), after: { startedAt: start.toISOString(), endedAt: end?.toISOString(), correctionKind: input.correctionKind }, createdAt: FieldValue.serverTimestamp(), ...demoFieldsFromRecord(before) });
+    batch.create(audit, { actorId: auth.uid, subjectUserId: before.userId, entityType: "attendance", entityId: input.id, action: "corrected", reason: input.reason, before: serializable(before), after: { startedAt: start.toISOString(), ...(end ? { endedAt: end.toISOString() } : {}), correctionKind: input.correctionKind }, createdAt: correctedAt, ...demoFieldsFromRecord(before) });
     await batch.commit();
     await markMonthlyPackageForRegeneration(String(before.userId || ""), String(before.workDate || ""));
     return { ok: true };
