@@ -1,6 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { ReportPage } from "./ReportPage";
+import type { GmailDailyReportItem, PrivateGmailDailyReports } from "../services/api";
 
 const apiMocks = vi.hoisted(() => ({
   addWorkLog: vi.fn().mockResolvedValue("work-log-1"),
@@ -38,28 +39,30 @@ vi.mock("../services/api", () => apiMocks);
 afterEach(() => {
   cleanup();
   vi.clearAllMocks();
+  vi.useRealTimers();
   i18n.locale = "ja";
 });
 
+function gmailReport(source: GmailDailyReportItem["source"], text: string): GmailDailyReportItem {
+  return {
+    id: source, source, subject: `送信件名 ${source}`, kind: "report", sentAt: "2026-12-08T01:00:00Z",
+    text, commonText: "", dates: ["2026-12-07"], needsDateReview: false, superseded: false
+  };
+}
+
+function gmailResult(items: GmailDailyReportItem[], status: PrivateGmailDailyReports["status"] = "connected"): PrivateGmailDailyReports {
+  return { status, lastSuccessfulAt: "2026-12-08T02:00:00Z", items, unassigned: [] };
+}
+
 describe("ReportPage private Gmail reports", () => {
   it("shows all three imported texts and includes them only when the owner adds them to the draft", async () => {
-    const rows = (["chatgpt", "muse", "claude_code"] as const).map((source, index) => ({
-      id: source,
-      source,
-      kind: "report",
-      subject: `送信件名 ${index}`,
-      text: [ "社内の作業", "個人の記録", "開発の作業" ][index],
-      commonText: "",
-      dates: ["2026-12-07"],
-      needsDateReview: false,
-      superseded: false
-    }));
-    apiMocks.getDailyReportGmail.mockResolvedValueOnce({ status: "connected", lastSuccessfulAt: "2026-12-08T02:00:00Z", items: rows, unassigned: [] });
+    const rows = [gmailReport("chatgpt", "社内の作業"), gmailReport("muse", "個人の記録"), gmailReport("claude_code", "開発の作業")];
+    apiMocks.getDailyReportGmail.mockResolvedValueOnce(gmailResult(rows));
     render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
 
-    expect(await screen.findByRole("heading", { name: "Gmailから取り込んだAI日報" })).toBeVisible();
+    expect(await screen.findByRole("heading", { name: "Gmail日報の取り込み状況" })).toBeVisible();
     expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-07");
-    expect(screen.getByText("Muse")).toBeVisible();
+    expect(within(screen.getByRole("list", { name: "AI別の取り込み状況" })).getAllByText("取り込み済み")).toHaveLength(3);
     const activities = screen.getByPlaceholderText("AI下書きを確認・修正するか、手入力してください");
     fireEvent.change(activities, { target: { value: "手入力の作業" } });
     const add = screen.getByRole("button", { name: "正式日報の本文にまとめて追加" });
@@ -73,13 +76,62 @@ describe("ReportPage private Gmail reports", () => {
     expect(apiMocks.submitReport).not.toHaveBeenCalled();
   });
 
+  it("keeps the draft intact while late messages change the status of the selected day", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    onTestFinished(() => { visibility.mockRestore(); });
+    const chatgpt = gmailReport("chatgpt", "夕方のまとめ");
+    const muse = gmailReport("muse", "翌朝のまとめ");
+    const claude = gmailReport("claude_code", "起動後のまとめ");
+    apiMocks.getDailyReportGmail
+      .mockResolvedValueOnce(gmailResult([chatgpt]))
+      .mockResolvedValueOnce(gmailResult([chatgpt, muse]))
+      .mockResolvedValueOnce(gmailResult([chatgpt, muse, claude]));
+    render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+
+    const sources = within(screen.getByRole("list", { name: "AI別の取り込み状況" }));
+    const rows = sources.getAllByRole("listitem");
+    expect(rows[0]).toHaveTextContent("ChatGPT取り込み済み");
+    expect(rows[1]).toHaveTextContent("Muse未取り込み");
+    expect(rows[2]).toHaveTextContent("Claude Code（cc_gmail）未取り込み");
+    const activities = screen.getByPlaceholderText("AI下書きを確認・修正するか、手入力してください");
+    fireEvent.change(activities, { target: { value: "編集中の作業" } });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(rows[1]).toHaveTextContent("Muse取り込み済み");
+    expect(rows[2]).toHaveTextContent("Claude Code（cc_gmail）未取り込み");
+    visibility.mockReturnValue("hidden");
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(apiMocks.getDailyReportGmail).toHaveBeenCalledTimes(2);
+
+    visibility.mockReturnValue("visible");
+    await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+    expect(rows[2]).toHaveTextContent("Claude Code（cc_gmail）取り込み済み");
+    expect(activities).toHaveValue("編集中の作業");
+    expect(apiMocks.getDailyReportGmail).toHaveBeenLastCalledWith("2026-12-07");
+    expect(apiMocks.submitReport).not.toHaveBeenCalled();
+  });
+
+  it("distinguishes a message needing review from an unavailable Gmail connection", async () => {
+    const item = { ...gmailReport("claude_code", "複数日分の記録"), needsDateReview: true };
+    apiMocks.getDailyReportGmail.mockResolvedValueOnce(gmailResult([item], "reauthorize"));
+    render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
+
+    const sources = within(await screen.findByRole("list", { name: "AI別の取り込み状況" }));
+    expect(screen.getByText("Gmailの接続を確認してください。")).toBeVisible();
+    expect(sources.getAllByText("状況未確認")).toHaveLength(2);
+    expect(sources.getByText("要確認")).toBeVisible();
+    expect(sources.queryByText("未取り込み")).not.toBeInTheDocument();
+  });
+
   it("does not show imports for unconfigured users or reuse another date's messages", async () => {
     render(<ReportPage reports={[]} categories={[]} attendance={[]} editing={null} initialDate="2026-12-07" onDone={vi.fn()} notify={vi.fn()} />);
     await waitFor(() => expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-07"));
-    expect(screen.queryByRole("heading", { name: "Gmailから取り込んだAI日報" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Gmail日報の取り込み状況" })).not.toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("日報の日付"), { target: { value: "2026-12-06" } });
     await waitFor(() => expect(apiMocks.getDailyReportGmail).toHaveBeenCalledWith("2026-12-06"));
-    expect(screen.queryByRole("heading", { name: "Gmailから取り込んだAI日報" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Gmail日報の取り込み状況" })).not.toBeInTheDocument();
   });
 });
 

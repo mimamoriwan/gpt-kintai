@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-09-gmail-ai-daily-report-status",
+    updatedAt: "2026-12-09T10:10:52+09:00",
+    kind: "improvement",
+    content: {
+      ja: {
+        title: "Gmail日報の取り込み状況をAI別に表示",
+        areas: ["日報"],
+        changes: ["対象日のChatGPT・Muse・Claude Codeの日報に、取り込み済み・未取り込み・要確認などの状態を表示します。"],
+        benefits: ["日報を開いたまま、Gmailとの定期同期の結果を確認できます。"]
+      },
+      "zh-CN": {
+        title: "按 AI 显示 Gmail 日报的导入状态",
+        areas: ["日报"],
+        changes: ["分别显示所选日期的 ChatGPT、Muse 和 Claude Code 日报是否已导入、尚未导入或需要确认。"],
+        benefits: ["打开日报页面时，可查看 Gmail 定期同步的结果。"]
+      }
+    }
+  },
+  {
     id: "2026-12-08-gmail-ai-daily-reports",
     updatedAt: "2026-12-08T13:28:49+09:00",
     kind: "feature",

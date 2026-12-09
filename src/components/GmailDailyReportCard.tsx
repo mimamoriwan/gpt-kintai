@@ -4,6 +4,14 @@ import type { Locale } from "../types";
 import "./GmailDailyReportCard.css";
 
 const names = { chatgpt: "ChatGPT", muse: "Muse", claude_code: "Claude Code" } as const;
+const sources = Object.keys(names) as GmailDailyReportItem["source"][];
+const refreshIntervalMs = 60_000;
+const sourceStatuses = {
+  imported: { ja: "取り込み済み", zh: "已导入", color: "green" },
+  pending: { ja: "未取り込み", zh: "尚未导入", color: "amber" },
+  review: { ja: "要確認", zh: "需确认", color: "amber" },
+  unknown: { ja: "状況未確認", zh: "状态未确认", color: "soft" }
+} as const;
 
 function reportBlock(item: GmailDailyReportItem): string {
   return [`【${names[item.source]}】 ${item.subject}`, item.text, item.commonText].filter(Boolean).join("\n");
@@ -20,13 +28,16 @@ export function GmailDailyReportCard({ reportDate, locale, onAppend, disabled }:
   const [loading, setLoading] = useState(false);
   const [failed, setFailed] = useState(false);
   const ja = locale === "ja";
+  const hasConnection = data !== null;
 
   useEffect(() => {
     let active = true;
     setLoading(true);
-    setFailed(false);
     void getDailyReportGmail(reportDate).then((result) => {
-      if (active) setData(result);
+      if (active) {
+        setData(result);
+        setFailed(false);
+      }
     }).catch(() => {
       if (active) setFailed(true);
     }).finally(() => {
@@ -35,10 +46,26 @@ export function GmailDailyReportCard({ reportDate, locale, onAppend, disabled }:
     return () => { active = false; };
   }, [reportDate, version]);
 
+  useEffect(() => {
+    if (!hasConnection) return;
+    function refreshVisibleCard() {
+      if (document.visibilityState === "visible") setVersion((value) => value + 1);
+    }
+    const timer = window.setInterval(refreshVisibleCard, refreshIntervalMs);
+    document.addEventListener("visibilitychange", refreshVisibleCard);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", refreshVisibleCard);
+    };
+  }, [hasConnection]);
+
   if (!data) return null;
   const current = data.items.filter((item) => !item.superseded);
   const history = data.items.filter((item) => item.superseded);
   const accepted = current.filter((item) => !item.needsDateReview && (item.text || item.commonText));
+  const readySources = new Set(accepted.map((item) => item.source));
+  const receivedSources = new Set(current.map((item) => item.source));
+  const hasConfirmedSync = !failed && data.status === "connected" && Boolean(data.lastSuccessfulAt);
   const lastSync = data.lastSuccessfulAt && new Intl.DateTimeFormat(ja ? "ja-JP" : "zh-CN", {
     timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23"
   }).format(new Date(data.lastSuccessfulAt));
@@ -70,7 +97,7 @@ export function GmailDailyReportCard({ reportDate, locale, onAppend, disabled }:
   return <section className="card gmail-report-card" aria-labelledby="gmail-report-heading">
     <div className="gmail-report-header">
       <div>
-        <h2 id="gmail-report-heading">{ja ? "Gmailから取り込んだAI日報" : "从 Gmail 导入的 AI 日报"}</h2>
+        <h2 id="gmail-report-heading">{ja ? "Gmail日報の取り込み状況" : "Gmail 日报导入状态"}</h2>
         <small>{ja ? "本人のみ閲覧できます" : "仅本人可查看"}</small>
       </div>
       <button type="button" className="button ghost" disabled={loading} onClick={() => setVersion((value) => value + 1)}>
@@ -78,7 +105,17 @@ export function GmailDailyReportCard({ reportDate, locale, onAppend, disabled }:
       </button>
     </div>
     {status && <p className="gmail-report-status" role="status">{status}</p>}
-    {current.length ? current.map(renderItem) : <p>{ja ? "この日付の取り込みはまだありません。" : "该日期暂无已导入的日报。"}</p>}
+    <ul className="gmail-report-sources" aria-label={ja ? "AI別の取り込み状況" : "各 AI 的导入状态"} aria-live="polite">
+      {sources.map((source) => {
+        const sourceStatus = sourceStatuses[readySources.has(source) ? "imported"
+          : receivedSources.has(source) ? "review" : hasConfirmedSync ? "pending" : "unknown"];
+        return <li key={source}>
+          <strong>{source === "claude_code" ? "Claude Code（cc_gmail）" : names[source]}</strong>
+          <span className={`tag ${sourceStatus.color}`}>{ja ? sourceStatus.ja : sourceStatus.zh}</span>
+        </li>;
+      })}
+    </ul>
+    {current.map(renderItem)}
     {history.length > 0 && <details className="gmail-report-extra">
       <summary>{ja ? "差し替え前・重複のメール" : "替换前或重复的邮件"} ({history.length})</summary>
       {history.map(renderItem)}
