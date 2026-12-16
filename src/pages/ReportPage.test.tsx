@@ -377,3 +377,30 @@ describe("weekly To Do memo integration", () => {
     expect(screen.getByPlaceholderText("AI下書きを確認・修正するか、手入力してください")).toHaveValue("手入力している日報本文"); expect(apiMocks.submitReport).not.toHaveBeenCalled();
   });
 });
+
+describe("今日のTo Doの日報連携", () => {
+  const log = { id: "daily_1", dailyTodoId: "one", userId: "employee-1", workDate: "2026-12-16",
+    tagId: "daily_todo", tagLabel: "今日のTo Do", text: "請求書の確認", attachments: [] };
+  const props = { reports: [], categories: [], attendance: [], initialDate: log.workDate, onDone: vi.fn(), notify: vi.fn() };
+  it("reflects only the selected day's completed lines, without duplicate memo actions or overwriting edits", () => {
+    let publish!: (rows: unknown[]) => void;
+    apiMocks.watchWorkLogs.mockImplementation((_uid, _date, callback) => { publish = callback; return () => undefined; });
+    render(<ReportPage {...props} editing={null} />);
+    const body = screen.getByPlaceholderText("AI下書きを確認・修正するか、手入力してください");
+    act(() => publish([log, { ...log, id: "daily_2", workDate: "2026-12-15", text: "前日の項目" }]));
+    expect(body).toHaveValue(log.text);
+    expect(screen.queryByRole("button", { name: "削除" })).toBeNull();
+    act(() => publish([]));
+    expect(body).toHaveValue("");
+    fireEvent.change(body, { target: { value: "手入力" } });
+    act(() => publish([log]));
+    expect(body).toHaveValue("手入力");
+  });
+  it("leaves a submitted report untouched", () => {
+    apiMocks.watchWorkLogs.mockImplementationOnce((_uid, _date, callback) => { callback([log]); return () => undefined; });
+    const report = { id: "r", userId: log.userId, reportDate: log.workDate, activities: "提出済みの本文", category: "社内業務", status: "submitted", sourceLanguage: "ja", area: "", destinations: "", findings: "", nextPlan: "" } as import("../types").DailyReport;
+    render(<ReportPage {...props} editing={report} />);
+    expect(screen.getByDisplayValue("提出済みの本文")).toBeVisible();
+    expect(screen.getByText(log.text)).toBeVisible();
+  });
+});

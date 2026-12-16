@@ -1,3 +1,4 @@
+import { dailyTodo } from "./dailyTodo.js";
 import { createHash, randomBytes } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -187,6 +188,17 @@ function toHttpsError(error: unknown): never {
   throw new HttpsError("internal", message);
 }
 
+export const dailyTodoWorkspace = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || profile.role === "president_viewer") {
+      throw new HttpsError("permission-denied", "閲覧専用アカウントです。");
+    }
+    return await dailyTodo(firestore, { uid: auth.uid, name: String(profile.displayName || ""), demo: demoFields(profile) }, request.data);
+  } catch (error) { return toHttpsError(error); }
+});
+
 export const clockIn = onCall(callableOptions, async (request) => {
   try {
     const auth = await requireAuth(request.auth);
@@ -351,6 +363,7 @@ async function buildDailyReportDraft(uid: string, profile: Record<string, any>, 
         const data = item.data();
         return {
           id: item.id,
+          dailyTodoId: data.dailyTodoId,
           tagLabel: data.tagLabel,
           text: data.text,
           attachments: data.attachments,
@@ -482,11 +495,13 @@ async function buildDailyReportDraft(uid: string, profile: Record<string, any>, 
     });
     const generated = aiDailyReportDraftSchema.parse(JSON.parse(response.output_text));
     const validTags = new Set(groups.map((group) => group.tag));
+    // Use the original completed lines instead of an AI paraphrase for these sections.
+    const todoTags = new Set(scopedLogs.filter(log => log.dailyTodoId).map(log => log.tagLabel));
     const draft = generatedReportDraftSchema.parse({
       category: validTags.has(generated.category) ? generated.category : groups[0].tag,
       area: input.hasTravel ? generated.area : "",
       destinations: input.hasTravel ? generated.destinations : "",
-      activities: formatTaggedActivities(groups, generated.sections),
+      activities: formatTaggedActivities(groups, generated.sections, todoTags),
       findings: generated.findings,
       nextPlan: generated.nextPlan
     });

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowLeft, BarChart3, BookOpenCheck, CalendarDays, ClipboardPenLine, Clock3, Flag, History, Megaphone, PackageSearch, RefreshCw, Settings, SlidersHorizontal, UserRoundCog, type LucideIcon } from "lucide-react";
+import { ListChecks, ArrowLeft, BarChart3, BookOpenCheck, CalendarDays, ClipboardPenLine, Clock3, Flag, History, Megaphone, PackageSearch, RefreshCw, Settings, SlidersHorizontal, UserRoundCog, type LucideIcon } from "lucide-react";
 import { useAuth } from "../auth";
 import { useI18n } from "../i18n";
 import { pendingInstructionSummary } from "../components/PresidentInstructions";
@@ -8,10 +8,11 @@ import { formatDate, todayJst } from "../lib/format";
 import { resolveCompanyDay } from "../lib/companyCalendar";
 import { MONTHLY_AI_GENERATION_ALERT_THRESHOLD, aiApiGenerationCount, monthlyAiUsageEvents } from "../lib/aiUsage";
 import { watchAiUsageEvents } from "../services/api";
+import { DailyTodo } from "../features/dailyTodo/DailyTodo";
 import { HomeOperationsPage, type HomeOperationsProps } from "./HomeOperationsPage";
 import type { AuditEvent, NavSection } from "../types";
 
-type HomeTool = "attendance" | "calendar";
+type HomeTool = "dailyTodo" | "attendance" | "calendar";
 type HomePageProps = Omit<HomeOperationsProps, "view"> & {
   onSection: (section: NavSection) => void;
   onAnnouncements: () => void;
@@ -72,6 +73,7 @@ export function HomePage({ onSection, onAnnouncements, canManageAccounts = false
   const apps: HomeApp[] = [
     { id: "announcements", label: ja ? "お知らせ" : "通知", icon: Megaphone, color: "blue", visible: true, open: onAnnouncements, badge: pending, status: pending ? (ja ? `未確認 ${pending}件` : `${pending}条未确认`) : undefined },
     { id: "attendance", label: ja ? "勤怠・打刻" : "考勤与打卡", icon: Clock3, color: "teal", visible: !president, open: () => openTool("attendance"), status: attendanceStatus },
+    { id: "dailyTodo", label: ja ? "今日のTo Do" : "今日待办", icon: ListChecks, color: "teal", visible: !president, open: () => openTool("dailyTodo") },
     { id: "report", label: t("dailyReport"), icon: ClipboardPenLine, color: "blue", visible: !president, open: openReport, status: reportStatus },
     { id: "calendar", label: ja ? "共有業務カレンダー" : "共享工作日历", icon: CalendarDays, color: "blue", visible: true, open: () => openTool("calendar") },
     { id: "records", label: t("records"), icon: BarChart3, color: "indigo", visible: !president, open: () => onSection("records") },
@@ -87,7 +89,9 @@ export function HomePage({ onSection, onAnnouncements, canManageAccounts = false
   ];
   if (tool) return <div ref={detailRef} className="home-tool-page">
     <div className="home-tool-navigation"><button type="button" className="back-link" onClick={backToApps}><ArrowLeft size={18} aria-hidden="true" />{ja ? "ホームの機能一覧へ戻る" : "返回首页功能列表"}</button></div>
-    <HomeOperationsPage {...operations} view={tool} />
+    {tool === "dailyTodo"
+      ? profile && !president && <DailyTodo key={profile.uid} uid={profile.uid} submitted={!!todayReport && todayReport.status !== "provisional"} onReport={operations.onReportDate} />
+      : <HomeOperationsPage {...operations} view={tool} />}
   </div>;
   return <div className="page home-page">
     <div className="page-heading home-heading"><div><span className="eyebrow">{t("home")}</span><h1><span>{profile?.displayName}{ja ? "さん、" : "，"}</span><span className="home-greeting-text">{ja ? "お疲れさまです" : "辛苦了"}</span></h1><p>{formatDate(today, ja ? "ja-JP" : "zh-CN")}</p></div></div>

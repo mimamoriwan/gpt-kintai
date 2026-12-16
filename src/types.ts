@@ -566,6 +566,7 @@ export interface WorkTag extends DemoRecordMetadata {
 }
 
 export interface WorkLogEntry extends DemoRecordMetadata {
+  dailyTodoId?: string;
   id: string;
   userId: string;
   userName?: string;

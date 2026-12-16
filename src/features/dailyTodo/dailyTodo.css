@@ -1,0 +1,30 @@
+.day-list.page { width: 100%; max-width: 760px; margin-inline: auto; }
+.day-list header, .day-list-date, .day-sheet form, .day-sheet li, .day-sheet li label, .day-summary {
+  display: flex; align-items: center; gap: 8px; min-width: 0;
+}
+.day-list header { justify-content: space-between; flex-wrap: wrap; }
+.day-list h1 { margin: 0; font-size: 1.45em; }
+.day-list-date { flex-wrap: wrap; }
+.day-list-date input { width: auto; max-width: 100%; min-height: 44px; }
+.day-list button:not(.button) {
+  border: 0; background: transparent; min-width: 44px; min-height: 44px;
+  display: inline-flex; align-items: center; justify-content: center; color: #50627d;
+}
+.day-list button.back-link, .day-list button:not(:disabled):hover:not(.button) { color: var(--blue); }
+.day-sheet.card { padding: clamp(14px, 3vw, 26px); min-width: 0; }
+.day-sheet form input { flex: 1; min-width: 0; width: 0; min-height: 48px; font-size: max(16px, 1em); }
+.day-sheet form button.primary { min-height: 48px; padding: 0 14px; white-space: nowrap; }
+.day-summary { margin-top: 6px; color: #465875; font-size: .87em; }
+.day-summary strong { margin-right: auto; }
+.day-sheet ul { padding: 0; margin: 0; list-style: none; }
+.day-sheet li { gap: 0; border-top: 1px solid var(--line); padding-block: 5px; }
+.day-sheet li label { flex: 1; font-size: 1em; cursor: pointer; gap: 12px; padding: 10px 0; min-height: 48px; }
+.day-sheet li label span { display: block; overflow-wrap: anywhere; font-size: 1em; line-height: 1.6; font-weight: 500; color: var(--text); }
+.day-sheet li input[type=checkbox] { flex: none; width: 23px; height: 23px; padding: 0; margin: 0; accent-color: #087752; }
+.day-sheet li.is-complete span { text-decoration: line-through; color: #65738a; }
+.day-sheet time { color: #087752; white-space: nowrap; font-size: .8em; margin-left: 10px; }
+.day-sheet p { font-size: .87em; color: #53647e; margin: 0; line-height: 1.7; }
+.day-sheet p[role=alert] { color: #b42318; }
+.day-sheet .day-empty { text-align: center; padding: 24px 0; }
+.day-sheet footer { padding-top: 14px; border-top: 1px solid var(--line); }
+.day-sheet footer .back-link { padding: 0; gap: 6px; }

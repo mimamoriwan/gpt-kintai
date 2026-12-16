@@ -17,6 +17,25 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16-daily-todo",
+    updatedAt: "2026-12-16T09:47:18+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "今日のTo Doから完了した仕事を日報に反映",
+        areas: ["ホーム", "今日のTo Do", "日報"],
+        changes: ["スマホやPCで予定を1件ずつ追加し、チェックした項目だけを日報の業務メモと新規本文に反映します。提出済みの本文は変更しません。"],
+        benefits: ["日付を選んで、過去の予定と完了時刻を見返せます。"]
+      },
+      "zh-CN": {
+        title: "将今日待办中已完成的工作写入日报",
+        areas: ["首页", "今日待办", "日报"],
+        changes: ["可在手机或电脑上逐项添加待办。仅勾选的事项会写入日报的工作记录和新建日报的正文，已提交的正文不会改变。"],
+        benefits: ["选择日期即可回顾过去的待办事项和完成时间。"]
+      }
+    }
+  },
+  {
     id: "2026-12-09-gmail-ai-daily-report-status",
     updatedAt: "2026-12-09T10:10:52+09:00",
     kind: "improvement",
