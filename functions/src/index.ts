@@ -1,3 +1,4 @@
+import { dailyTodo } from "./dailyTodo.js";
 import { createHash, randomBytes } from "node:crypto";
 import { initializeApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
@@ -14,8 +15,9 @@ import { assertManualClockInTime, assertTimeRange, calendarDateRange, calendarEv
 import { generateReportInputSchema, reportRange, reportDocumentId, monthsInReportRange } from "./reportPeriod.js";
 import { resolveCompanyDay } from "./companyCalendar.js";
 import { MAX_DAILY_DRAFT_BYTES, MAX_DAILY_DRAFT_FILES, appendDailyDraftCache, assertDailyDraftAttachmentLimits, dailyDraftAttachmentContent, findDailyDraftCache, prepareDailyDraftSource, type DailyDraftCacheEntry, type DailyDraftFileSource } from "./dailyDraft.js";
-import { AUTOMATIC_REPORT_MAX_ATTEMPTS, automaticCreationMethod, dailyReportAutomationId, dailyReportDocumentId, eligibleForAutomaticReport, previousJstDate, reportIsSubmitted, type AutomaticReportTrigger } from "./dailyAutomation.js";
+import { AUTOMATIC_REPORT_MAX_ATTEMPTS, automaticCreationMethod, dailyReportAutomationId, dailyReportDocumentId, eligibleForAutomaticReport, previousJstDate, recordUnsubmittedDailyReport, reportIsSubmitted, type AutomaticReportTrigger } from "./dailyAutomation.js";
 import { completePasswordSetup, requireWorkAuth } from "./passwordChange.js";
+import { readGmailDailyReportConfig, readPrivateGmailDailyReports, syncGmailDailyReports } from "./gmailDailyReportSync.js";
 export { getWeeklyTodoWorkspace, getWeeklyTodoHistory, saveWeeklyTodoDraft, shareWeeklyTodo, shareWeeklyTodoReview, translateWeeklyTodoContent, addWeeklyTodoToDailyReport, addBusinessMilestonesToWeeklyTodo, reportLinkedWeeklyTodoCompletion } from "./weeklyTodo/index.js";
 import { acknowledgeDailyReportReplies } from "./reportReplies.js";
 export { registerAnnouncementPushDevice, unregisterAnnouncementPushDevice, testAnnouncementPushDevice, notifyNewAnnouncement } from "./announcementPushEndpoints.js";
@@ -28,6 +30,7 @@ setGlobalOptions({ region: "asia-northeast1", maxInstances: 5, memory: "256MiB" 
 
 const firestore = getFirestore();
 const openAIKey = defineSecret("OPENAI_API_KEY");
+const gmailDailyReportConfig = defineSecret("GMAIL_DAILY_REPORT_CONFIG");
 const managerRoles = new Set(["employee_manager"]);
 const viewerRoles = new Set(["employee_manager", "president_viewer"]);
 const callableOptions = {
@@ -184,6 +187,17 @@ function toHttpsError(error: unknown): never {
   const message = error instanceof Error ? error.message : "処理できませんでした。";
   throw new HttpsError("internal", message);
 }
+
+export const dailyTodoWorkspace = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || profile.role === "president_viewer") {
+      throw new HttpsError("permission-denied", "閲覧専用アカウントです。");
+    }
+    return await dailyTodo(firestore, { uid: auth.uid, name: String(profile.displayName || ""), demo: demoFields(profile) }, request.data);
+  } catch (error) { return toHttpsError(error); }
+});
 
 export const clockIn = onCall(callableOptions, async (request) => {
   try {
@@ -349,6 +363,7 @@ async function buildDailyReportDraft(uid: string, profile: Record<string, any>, 
         const data = item.data();
         return {
           id: item.id,
+          dailyTodoId: data.dailyTodoId,
           tagLabel: data.tagLabel,
           text: data.text,
           attachments: data.attachments,
@@ -480,11 +495,13 @@ async function buildDailyReportDraft(uid: string, profile: Record<string, any>, 
     });
     const generated = aiDailyReportDraftSchema.parse(JSON.parse(response.output_text));
     const validTags = new Set(groups.map((group) => group.tag));
+    // Use the original completed lines instead of an AI paraphrase for these sections.
+    const todoTags = new Set(scopedLogs.filter(log => log.dailyTodoId).map(log => log.tagLabel));
     const draft = generatedReportDraftSchema.parse({
       category: validTags.has(generated.category) ? generated.category : groups[0].tag,
       area: input.hasTravel ? generated.area : "",
       destinations: input.hasTravel ? generated.destinations : "",
-      activities: formatTaggedActivities(groups, generated.sections),
+      activities: formatTaggedActivities(groups, generated.sections, todoTags),
       findings: generated.findings,
       nextPlan: generated.nextPlan
     });
@@ -575,6 +592,20 @@ function automaticReportRef(userId: string, reportDate: string) {
   return firestore.doc(`dailyReportAutomations/${dailyReportAutomationId(userId, reportDate)}`);
 }
 
+export const markDailyReportUnsubmitted = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || !eligibleForAutomaticReport(profile)) {
+      throw new HttpsError("permission-denied", "このアカウントでは未提出を記録できません。");
+    }
+    const { reportDate } = z.strictObject({ reportDate: z.iso.date() }).parse(request.data);
+    if (reportDate > jstDate()) throw new HttpsError("invalid-argument", "未来の日付は記録できません。");
+    await recordUnsubmittedDailyReport(firestore, auth.uid, reportDate);
+    return { ok: true };
+  } catch (error) { return toHttpsError(error); }
+});
+
 async function existingDailyReport(userId: string, reportDate: string, profile: Record<string, any>) {
   const snapshot = await firestore.collection("dailyReports")
     .where("userId", "==", userId)
@@ -630,6 +661,7 @@ async function setAutomaticReportBlocked(
       transaction.get(reportRef),
       transaction.get(ref)
     ]);
+    if (currentAutomation.data()?.status === "unsubmitted") return;
     if (currentReport.exists && reportIsSubmitted(currentReport.data()?.status)) {
       transaction.set(ref, {
         userId,
@@ -680,6 +712,7 @@ async function claimAutomaticReportAttempt(
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const row = snapshot.data() || {};
+    if (row.status === "unsubmitted") return null;
     const activeLease = row.lockExpiresAt instanceof Timestamp && row.lockExpiresAt.toMillis() > Date.now();
     if (row.status === "generating" && activeLease) return null;
     const previousAttempts = resetAttempts ? 0 : Number(row.attemptCount || 0);
@@ -717,6 +750,7 @@ async function queueAutomaticReport(
   return firestore.runTransaction(async (transaction) => {
     const snapshot = await transaction.get(ref);
     const row = snapshot.data() || {};
+    if (row.status === "unsubmitted") return false;
     const activeLease = row.lockExpiresAt instanceof Timestamp && row.lockExpiresAt.toMillis() > Date.now();
     if (row.status === "generating" && activeLease) return false;
     if (!resetAttempts && Number(row.attemptCount || 0) >= AUTOMATIC_REPORT_MAX_ATTEMPTS) return false;
@@ -950,6 +984,35 @@ export const automaticDailyReportDayRollover = onSchedule({
     try { await processAutomaticDailyReport(userId, reportDate, "day_rollover"); }
     catch (error) { console.error("Failed to process automatic daily report at day rollover", { userId, reportDate, error }); }
   }
+});
+
+export const syncDailyReportGmail = onSchedule({
+  schedule: "7,37 * * * *",
+  timeZone: "Asia/Tokyo",
+  region: "asia-northeast1",
+  secrets: [gmailDailyReportConfig],
+  maxInstances: 1,
+  concurrency: 1,
+  timeoutSeconds: 540
+}, async () => {
+  const config = readGmailDailyReportConfig(gmailDailyReportConfig.value());
+  if (!config) throw new Error("gmail_daily_report_configuration_invalid");
+  const owner = await getAuth().getUserByEmail(config.ownerEmail).catch(() => null);
+  if (!owner || owner.disabled) throw new Error("gmail_daily_report_owner_unavailable");
+  const profile = (await firestore.doc(`users/${owner.uid}`).get()).data();
+  if (!profile || !eligibleForAutomaticReport(profile)) throw new Error("gmail_daily_report_owner_unavailable");
+  await syncGmailDailyReports(firestore, owner.uid, config);
+});
+
+export const getDailyReportGmail = onCall(callableOptions, async (request) => {
+  try {
+    const auth = await requireAuth(request.auth);
+    const profile = await userProfile(auth.uid);
+    if (roleOf(auth) === "president_viewer" || !eligibleForAutomaticReport(profile)) return null;
+    const { reportDate } = z.strictObject({ reportDate: z.iso.date() }).parse(request.data);
+    // There is no lookup by mailbox or user ID supplied by the request.
+    return await readPrivateGmailDailyReports(firestore, auth.uid, reportDate);
+  } catch (error) { return toHttpsError(error); }
 });
 
 export const submitDailyReport = onCall({ ...callableOptions, secrets: [openAIKey], timeoutSeconds: 120 }, async (request) => {

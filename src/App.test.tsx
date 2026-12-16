@@ -60,7 +60,7 @@ vi.mock("./services/api", () => {
     watchProductRevisions: watch,
     watchProducts: watch,
     watchRenewalChecklists: watch,
-    watchReports: (_uid: string, _all: boolean, callback: (rows: DailyReport[]) => void) => { callback(authState.reports); return () => undefined; },
+    watchReports: (_uid: string, _all: boolean, callback: (rows: DailyReport[], confirmedByServer: boolean) => void) => { callback(authState.reports, true); return () => undefined; },
     markDailyReportCommentsRead: vi.fn(async () => undefined),
     watchSourceDocumentReferences: watch,
     watchUsers: watch,
@@ -81,17 +81,19 @@ vi.mock("./components/PresidentInstructions", () => ({
   InstructionShortcut: () => null
 }));
 
-vi.mock("./pages/HomePage", () => ({ HomePage: ({ onSection, onAnnouncements, homeVisit, onCalendarReport, initialCalendarDate }: {
+vi.mock("./pages/HomePage", () => ({ HomePage: ({ onSection, onAnnouncements, homeVisit, onCalendarReport, onCalendarReportDate, initialCalendarDate }: {
   onSection: (section: string) => void;
   onAnnouncements: () => void;
   homeVisit: number;
   onCalendarReport: (report: DailyReport) => void;
+  onCalendarReportDate: (date: string) => void;
   initialCalendarDate?: string;
 }) => <>
   <h1>ホーム画面の内容</h1><output aria-label="ホーム表示回数">{homeVisit}</output>
   <button onClick={() => onSection("updates")}>ホームアイコン：更新情報</button>
   <button onClick={onAnnouncements}>ホームアイコン：お知らせ</button>
   {authState.reports.map((report) => <button key={report.id} onClick={() => onCalendarReport(report)}>{report.reportDate}の日報を確認</button>)}
+  <button onClick={() => onCalendarReportDate("2026-09-02")}>カレンダーから未提出の日報を開く</button>
   {initialCalendarDate && <output aria-label="カレンダーの選択日">{initialCalendarDate}</output>}
 </> }));
 vi.mock("./pages/UpdatesPage", () => ({ UpdatesPage: () => <h1>更新履歴の内容</h1> }));
@@ -141,6 +143,14 @@ afterEach(() => {
 });
 
 describe("Calendar report navigation", () => {
+  it("opens the chosen unsubmitted date and returns to that day", async () => {
+    await renderApp();
+    fireEvent.click(screen.getByRole("button", { name: "カレンダーから未提出の日報を開く" }));
+    expect(screen.getByLabelText("追加先の日報日付")).toHaveTextContent("2026-09-02");
+    fireEvent.click(screen.getByRole("button", { name: "カレンダーへ戻る" }));
+    expect(screen.getByLabelText("カレンダーの選択日")).toHaveTextContent("2026-09-02");
+  });
+
   it("returns to the date opened from the calendar and clears it on normal home navigation", async () => {
     const date = "2026-09-01";
     authState.reports = [{ id: "draft", userId: authState.profile.uid, reportDate: date, status: "provisional" } as DailyReport];

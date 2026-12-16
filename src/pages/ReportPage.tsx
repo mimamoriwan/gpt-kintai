@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CalendarDays, FileText, Image, Link2, MapPinned, Paperclip, Pencil, Plus, Sparkles, Tags, Trash2, WandSparkles, X } from "lucide-react";
 import { useAuth } from "../auth";
 import { useI18n } from "../i18n";
+import { GmailDailyReportCard } from "../components/GmailDailyReportCard";
 import { validateFiles } from "../lib/files";
 import { formatDate, formatTime, todayJst } from "../lib/format";
 import {
@@ -44,7 +45,8 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
   const { locale, t } = useI18n();
   const [reportDate, setReportDate] = useState(editing?.reportDate || initialDate || todayJst());
   const [sourceLanguage, setSourceLanguage] = useState<ReportLanguage>(editing?.sourceLanguage || (locale === "zh-CN" ? "zh-CN" : "ja"));
-  const [fields, setFields] = useState<ReportFields>(editing ? pickFields(editing) : emptyFields);
+  const [entered, setFields] = useState<ReportFields>(editing ? pickFields(editing) : emptyFields);
+  const [customActivities, setCustomActivities] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>(editing?.attachments || []);
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,6 +71,14 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
   const currentEditingReport = editing ? reports.find((item) => item.id === editing.id) || editing : null;
   const activeReport = currentEditingReport || existingForDate || null;
   const todayAttendance = useMemo(() => attendance.find((item) => item.userId === profile?.uid && item.workDate === reportDate), [attendance, profile?.uid, reportDate]);
+
+  // Keep a new, untouched report in sync with checks from another device.
+  // Once the user edits the body or generates a draft, their text wins.
+  const completed = workLogs.filter(item => item.dailyTodoId && item.tagId === "daily_todo"
+    && item.userId === profile?.uid && item.workDate === reportDate);
+  const fields = !activeReport && !customActivities && completed.length
+    ? { ...entered, activities: completed.map(item => item.text).join("\n") }
+    : entered;
 
   const availableTags = useMemo(() => {
     const defaults = defaultTags.map((item) => ({ id: item.id, label: sourceLanguage === "zh-CN" ? item.zh : item.ja }));
@@ -139,6 +149,7 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
     const nextReport = reports.find((item) => item.userId === profile?.uid && item.reportDate === nextDate);
     if (nextReport) return; // The report hydration effect loads this date after rendering.
     setFields(emptyFields);
+    setCustomActivities(false);
     setAttachments([]);
     setReason("");
     resetWorkLogComposer();
@@ -146,7 +157,24 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
     setHasTravel(nextAttendance?.workMode === "business_trip");
   }
 
-  function field<K extends keyof ReportFields>(key: K, value: ReportFields[K]) { setFields((current) => ({ ...current, [key]: value })); }
+  function field<K extends keyof ReportFields>(key: K, value: ReportFields[K]) {
+    if (key === "activities") setCustomActivities(true);
+    setFields((current) => ({ ...current, [key]: value }));
+  }
+  function appendGmailReports(texts: string[], superseded: string[]) {
+    const activities = superseded.reduce(
+      (text, old) => text.replace(`\n\n${old}\n\n`, "\n\n"),
+      `\n\n${fields.activities.trim()}\n\n`
+    ).trim();
+    const additions = texts.filter((text) => !activities.includes(text));
+    const next = [activities, ...additions].filter(Boolean).join("\n\n");
+    if (next.length > 8000) {
+      notify("error", locale === "ja" ? "正式日報の本文は8,000文字までです。Gmailの原文はこの画面で確認できます。" : "正式日报正文最多 8,000 字。仍可在此查看 Gmail 原文。");
+      return;
+    }
+    field("activities", next);
+    document.getElementById("report-details")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+  }
   function addWorkLink() {
     try {
       const next = [...workAttachments, makeLinkAttachment(workLink)];
@@ -250,6 +278,7 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
     setAiBusy(true);
     try {
       const draft = await generateReportDraft(reportDate, sourceLanguage, hasTravel);
+      setCustomActivities(true);
       setFields({ category: draft.category, area: draft.area, destinations: draft.destinations, activities: draft.activities, findings: draft.findings, nextPlan: draft.nextPlan });
       setDraftMeta(draft.aiMeta);
       const linkNote = draft.aiMeta.skippedLinkCount > 0
@@ -287,11 +316,17 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
     finally { setBusy(false); }
   }
 
-  const WorkLogCard = reviewFromCalendar ? "details" : "section";
   const isProvisional = activeReport?.status === "provisional";
+  const collapseMemos = reviewFromCalendar && isProvisional;
+  const WorkLogCard = collapseMemos ? "details" : "section";
+  const reportInstruction = isProvisional
+    ? (locale === "ja" ? "内容を確認・修正して正式提出してください" : "请确认并修改内容后正式提交")
+    : reviewFromCalendar
+      ? (locale === "ja" ? "選択した日のメモを確認し、AIまたは手入力で日報を作成できます" : "查看选定日期的工作记录，可使用AI或手动填写日报")
+      : (locale === "ja" ? "記録する日を最初に選んでください" : "请先选择要记录的日期");
   return (
     <div className="page report-page">
-      <div className="page-heading"><div><span className="eyebrow">DAILY WORK REPORT</span><h1 ref={headingRef} tabIndex={reviewFromCalendar ? -1 : undefined}>{isProvisional ? (locale === "ja" ? "自動作成された日報を確認" : "确认自动生成的日报") : activeReport ? t("editSubmitted") : t("dailyReport")}</h1><p>{isProvisional ? (locale === "ja" ? "内容を確認・修正して正式提出してください" : "请确认并修改内容后正式提交") : (locale === "ja" ? "記録する日を最初に選んでください" : "请先选择要记录的日期")}</p></div></div>
+      <div className="page-heading"><div><span className="eyebrow">DAILY WORK REPORT</span><h1 ref={headingRef} tabIndex={reviewFromCalendar ? -1 : undefined}>{isProvisional ? (locale === "ja" ? "自動作成された日報を確認" : "确认自动生成的日报") : activeReport ? t("editSubmitted") : t("dailyReport")}</h1><p>{reportInstruction}</p></div></div>
       <section className={`card report-date-card${reviewFromCalendar ? " review-date" : ""}`}>
         {!reviewFromCalendar && <label>
           <span><CalendarDays size={18} />{locale === "ja" ? "日報の日付" : "日报日期"}</span>
@@ -303,9 +338,16 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
           {activeReport && <span className={`status-chip ${isProvisional ? "blue" : "amber"}`}>{isProvisional ? (locale === "ja" ? "自動作成済み・本人未確認" : "已自动生成・待本人确认") : (locale === "ja" ? "提出済み・修正中" : "已提交・修改中")}</span>}
         </div>
       </section>
-      <WorkLogCard className={`card work-log-card${reviewFromCalendar ? " review-memos" : ""}`} onToggle={reviewFromCalendar ? () => resizeTextarea(workMemoRef.current) : undefined}>
-        {reviewFromCalendar && <summary>{locale === "ja" ? "元の業務メモを表示" : "查看原始工作记录"}</summary>}
-        {!reviewFromCalendar && <div className="work-log-heading"><span><Tags size={20} /><strong>{locale === "ja" ? "今日の業務メモ" : "今天的工作记录"}</strong></span><small>{locale === "ja" ? "仕事のたびに短く追加できます" : "每完成一项工作即可简短记录"}</small></div>}
+      {profile && !profile.isDemo && profile.role !== "president_viewer" && <GmailDailyReportCard
+        key={`${profile.uid}:${reportDate}`}
+        reportDate={reportDate}
+        locale={locale}
+        onAppend={appendGmailReports}
+        disabled={busy || aiBusy}
+      />}
+      <WorkLogCard className={`card work-log-card${collapseMemos ? " review-memos" : ""}`} onToggle={collapseMemos ? () => resizeTextarea(workMemoRef.current) : undefined}>
+        {collapseMemos ? <summary>{locale === "ja" ? "元の業務メモを表示" : "查看原始工作记录"}</summary>
+          : <div className="work-log-heading"><span><Tags size={20} /><strong>{reportDate === todayJst() ? (locale === "ja" ? "今日の業務メモ" : "今天的工作记录") : (locale === "ja" ? "対象日の業務メモ" : "所选日期的工作记录")}</strong></span><small>{locale === "ja" ? "仕事のたびに短く追加できます" : "每完成一项工作即可简短记录"}</small></div>}
         <div className="work-tag-list">
           {availableTags.map((tag) => <button type="button" key={tag.id} className={selectedTag === tag.id ? "active" : ""} onClick={() => setSelectedTag(tag.id)}>{tag.label}</button>)}
           <button type="button" className="add-tag" onClick={() => setShowTagInput((value) => !value)}><Plus size={15} />{locale === "ja" ? "個人タグ" : "个人标签"}</button>
@@ -323,7 +365,7 @@ export function ReportPage({ reports, categories, attendance, editing, initialDa
           <small>{locale === "ja" ? "選んだ資料は、上の入力内容と一緒に1件の業務報告として保存されます（最大5件・合計20MB）。" : "所选资料将与上方内容一起保存为一条工作报告（最多5个・合计20MB）。"}</small>
         </div>
         <div className="work-log-submit-row">{editingWorkLogId && <button type="button" className="button ghost" onClick={resetWorkLogComposer} disabled={memoBusy}>{t("cancel")}</button>}<button type="button" className="button primary work-log-add-button" onClick={() => void addMemo()} disabled={memoBusy || !workMemo.trim()}>{editingWorkLogId ? <Pencil size={17} /> : <Plus size={18} />}{memoBusy ? (locale === "ja" ? "保存中…" : "保存中…") : editingWorkLogId ? (locale === "ja" ? "変更を保存" : "保存修改") : (locale === "ja" ? "報告を追加" : "添加报告")}</button></div>
-        {workLogs.length > 0 && <div className="work-log-list">{workLogs.map((item) => <div className={`work-log-entry${editingWorkLogId === item.id ? " editing" : ""}`} key={item.id}><span className="tag soft">{item.tagLabel}</span><div className="work-log-content"><p>{item.text}</p>{Boolean(item.attachments?.length) && <div className="work-log-saved-attachments">{item.attachments?.map((attachment) => <a key={attachment.id} href={attachment.linkUrl || attachment.downloadUrl} target="_blank" rel="noreferrer">{attachment.linkUrl ? <Link2 size={14} /> : <Paperclip size={14} />}{attachment.name}</a>)}</div>}</div><time>{formatTime(item.createdAt)}</time><div className="work-log-entry-actions"><button className="work-log-edit" type="button" aria-label={locale === "ja" ? "編集" : "编辑"} onClick={() => editWorkLog(item)}><Pencil size={16} /></button><button className="work-log-delete" type="button" aria-label={locale === "ja" ? "削除" : "删除"} onClick={() => void deleteWorkLog(item.id)}><Trash2 size={16} /></button></div></div>)}</div>}
+        {workLogs.length > 0 && <div className="work-log-list">{workLogs.map((item) => <div className={`work-log-entry${editingWorkLogId === item.id ? " editing" : ""}`} key={item.id}><span className="tag soft">{item.tagLabel}</span><div className="work-log-content"><p>{item.text}</p>{Boolean(item.attachments?.length) && <div className="work-log-saved-attachments">{item.attachments?.map((attachment) => <a key={attachment.id} href={attachment.linkUrl || attachment.downloadUrl} target="_blank" rel="noreferrer">{attachment.linkUrl ? <Link2 size={14} /> : <Paperclip size={14} />}{attachment.name}</a>)}</div>}</div><time>{formatTime(item.createdAt)}</time>{item.dailyTodoId ? null : <div className="work-log-entry-actions"><button className="work-log-edit" type="button" aria-label={locale === "ja" ? "編集" : "编辑"} onClick={() => editWorkLog(item)}><Pencil size={16} /></button><button className="work-log-delete" type="button" aria-label={locale === "ja" ? "削除" : "删除"} onClick={() => void deleteWorkLog(item.id)}><Trash2 size={16} /></button></div>}</div>)}</div>}
         <button type="button" className="button ai-draft-button" onClick={() => void buildDraft()} disabled={aiBusy || !workLogs.length}><WandSparkles size={19} />{aiBusy ? (locale === "ja" ? "下書きを作成中…" : "正在生成草稿…") : (locale === "ja" ? "AIでメモ・添付から日報を作成" : "用AI根据备忘和附件生成日报")}</button>
         {draftMeta && <div className="ai-draft-result" role="status"><strong>{draftMeta.cached ? (locale === "ja" ? "保存済み下書きを再利用" : "已复用保存的草稿") : (locale === "ja" ? "AIで新しい下書きを作成" : "AI已生成新草稿")}</strong><span>{locale === "ja" ? `AIへ送信した添付資料：${draftMeta.analyzedAttachmentCount}件${draftMeta.skippedLinkCount ? `／未解析URL：${draftMeta.skippedLinkCount}件` : ""}` : `发送给AI的附件：${draftMeta.analyzedAttachmentCount}个${draftMeta.skippedLinkCount ? `／未分析URL：${draftMeta.skippedLinkCount}个` : ""}`}</span>{Boolean(draftMeta.analyzedAttachmentNames?.length) && <small>{locale === "ja" ? "送信済み：" : "已发送："}{draftMeta.analyzedAttachmentNames?.join("、")}</small>}</div>}
         <p className="ai-privacy-note">{locale === "ja" ? "タグ・業務メモ・保存した添付ファイルは、終業後の自動仮作成またはこのボタンでの作成時にOpenAI APIへ送信されます。URLリンクは自動解析しません。生成した下書きは再利用のため保存し、同じ内容ではAPIを再実行しません。" : "标签、工作记录及已保存附件会在结束工作后的自动临时生成或点击此按钮时发送给OpenAI API。不会自动分析URL链接。生成结果会保存，相同内容不会再次调用API。"}</p>

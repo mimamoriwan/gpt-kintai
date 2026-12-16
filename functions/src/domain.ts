@@ -270,10 +270,10 @@ export function groupWorkLogEntries(entries: WorkLogDraftEntry[]): WorkLogDraftG
   return Array.from(groups, ([tag, groupedEntries]) => ({ tag, entries: groupedEntries }));
 }
 
-export function formatTaggedActivities(groups: WorkLogDraftGroup[], summaries: WorkLogDraftSummary[]): string {
+export function formatTaggedActivities(groups: WorkLogDraftGroup[], summaries: WorkLogDraftSummary[], verbatimTags?: ReadonlySet<string>): string {
   const summaryByTag = new Map(summaries.map((item) => [item.tag.trim(), item.summary.trim()]));
   return groups.map((group) => {
-    const summary = summaryByTag.get(group.tag) || group.entries.join("\n");
+    const summary = (!verbatimTags?.has(group.tag) && summaryByTag.get(group.tag)) || group.entries.join("\n");
     return `【${group.tag}】\n${summary}`;
   }).join("\n\n");
 }

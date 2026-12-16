@@ -25,6 +25,7 @@ import { db, functions, prepareCallableSecurityContext, storage } from "../fireb
 import { compressImage, validateFiles, validHttpUrl } from "../lib/files";
 import { calendarEventPayload } from "../lib/calendar";
 import { invokeWithVerifiedSecurityContext } from "../lib/callable";
+import { recordIsVisibleInDemoScope } from "../lib/demo";
 import { safeFilename } from "../lib/format";
 import { compressProductImage, fileToDataUrl } from "../lib/product";
 import type {
@@ -93,14 +94,14 @@ export function watchAttendance(
 export function watchReports(
   userId: string | null,
   canViewAll: boolean,
-  callback: (rows: DailyReport[]) => void,
+  callback: (rows: DailyReport[], confirmedByServer: boolean) => void,
   onError?: (error: Error) => void
 ): Unsubscribe {
   const constraints: QueryConstraint[] = [];
   if (userId && !canViewAll) constraints.push(where("userId", "==", userId));
   constraints.push(orderBy("reportDate", "desc"));
-  return onSnapshot(query(collection(db, "dailyReports"), ...constraints), (snapshot) => {
-    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as DailyReport));
+  return onSnapshot(query(collection(db, "dailyReports"), ...constraints), { includeMetadataChanges: true }, (snapshot) => {
+    callback(snapshot.docs.map((item) => ({ id: item.id, ...item.data() }) as DailyReport), !snapshot.metadata.fromCache);
   }, (error) => onError?.(error));
 }
 
@@ -408,6 +409,19 @@ export function watchWorkLogs(userId: string, workDate: string, callback: (logs:
   }, (error) => onError?.(error));
 }
 
+export function watchCalendarMemoDates(profile: UserProfile, fromDate: string, toDate: string, callback: (dates: ReadonlySet<string>) => void, onError: () => void): Unsubscribe {
+  const logs = query(collection(db, "workLogs"), where("userId", "==", profile.uid), where("workDate", ">=", fromDate), where("workDate", "<=", toDate));
+  return onSnapshot(logs, { includeMetadataChanges: true }, (snapshot) => {
+    if (snapshot.metadata.fromCache) return;
+    const dates = new Set<string>();
+    for (const item of snapshot.docs) {
+      const log = item.data() as WorkLogEntry;
+      if (typeof log.text === "string" && log.text.trim() && recordIsVisibleInDemoScope(log, profile, false)) dates.add(log.workDate);
+    }
+    callback(dates);
+  }, onError);
+}
+
 function demoWriteFields(source?: { isDemo?: boolean; demoDatasetId?: string; seedVersion?: string }) {
   return source?.isDemo === true && source.demoDatasetId && source.seedVersion
     ? { isDemo: true, demoDatasetId: source.demoDatasetId, seedVersion: source.seedVersion }
@@ -476,6 +490,31 @@ export async function generateReportDraft(reportDate: string, sourceLanguage: Re
   )).data;
 }
 
+export type GmailDailyReportItem = {
+  id: string;
+  source: "chatgpt" | "muse" | "claude_code";
+  kind: "report" | "resend" | "addition";
+  subject: string;
+  sentAt: string;
+  dates: string[];
+  text: string;
+  commonText: string;
+  needsDateReview: boolean;
+  superseded: boolean;
+};
+
+export type PrivateGmailDailyReports = {
+  status: "syncing" | "connected" | "reauthorize" | "error";
+  lastSuccessfulAt: string | null;
+  items: GmailDailyReportItem[];
+  unassigned: GmailDailyReportItem[];
+};
+
+export async function getDailyReportGmail(reportDate: string): Promise<PrivateGmailDailyReports | null> {
+  const call = httpsCallable<{ reportDate: string }, PrivateGmailDailyReports | null>(functions, "getDailyReportGmail");
+  return (await invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, () => call({ reportDate }))).data;
+}
+
 export type ManualClockInDetails = {
   startedAt: string;
   reason: string;
@@ -512,6 +551,11 @@ export async function correctAttendance(input: {
     prepareCallableSecurityContext,
     () => call(input)
   );
+}
+
+export async function markDailyReportUnsubmitted(reportDate: string): Promise<void> {
+  const call = httpsCallable<{ reportDate: string }, { ok: true }>(functions, "markDailyReportUnsubmitted");
+  await invokeWithVerifiedSecurityContext(prepareCallableSecurityContext, () => call({ reportDate }));
 }
 
 export async function submitReport(input: {

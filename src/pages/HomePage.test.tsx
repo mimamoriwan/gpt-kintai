@@ -148,3 +148,12 @@ describe("Home app launcher", () => {
     expect(screen.getByRole("button", { name: "お知らせ 未確認 99件" }).querySelector(".home-app-badge")).toHaveTextContent("99");
   });
 });
+
+it("shows the daily list alongside the report only for users who can submit", () => {
+  const page = show();
+  expect(screen.getByRole("button", { name: "今日のTo Do" })).toBeVisible();
+  page.unmount();
+  state.role = "president_viewer";
+  show();
+  expect(screen.queryByRole("button", { name: "今日のTo Do" })).toBeNull();
+});
