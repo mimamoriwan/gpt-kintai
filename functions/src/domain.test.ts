@@ -148,6 +148,13 @@ describe("work log grouping", () => {
   });
 });
 
+it("preserves completed daily To Do lines verbatim while summarizing ordinary memos", () => {
+  const groups = [{ tag: "今日のTo Do", entries: ["確認", "記録"] }, { tag: "社内業務", entries: ["資料を読む"] }];
+  const summaries = [{ tag: "今日のTo Do", summary: "省略" }, { tag: "社内業務", summary: "資料を読んだ。" }];
+  expect(formatTaggedActivities(groups, summaries, new Set(["今日のTo Do"])))
+    .toBe("【今日のTo Do】\n確認\n記録\n\n【社内業務】\n資料を読んだ。");
+});
+
 describe("product candidate validation", () => {
   it("accepts valid JAN-8 and JAN-13 values", () => {
     expect(isValidJan("12345670")).toBe(true);

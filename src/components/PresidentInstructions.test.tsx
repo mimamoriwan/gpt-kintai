@@ -490,6 +490,32 @@ describe("president instructions", () => {
     expect(screen.queryByRole("button", { name: "取消并重新发布" })).not.toBeInTheDocument();
   });
 
+  it.each([["ja", "発信したお知らせ", "対応中", "確認済み", "完了"], ["zh-CN", "我发布的", "处理中", "已确认", "已完成"]])(
+    "updates the sender badge as saved confirmations arrive in %s",
+    (locale, sent, active, confirmed, completed) => {
+      authState.profile = { ...employeeProfile, uid: "president" };
+      i18nState.locale = locale;
+      const props = { users: [], open: true, onClose: vi.fn(), notify: vi.fn() };
+      const announcement = row();
+      const recipient = announcement.recipientStates.fang;
+      const { rerender } = render(<InstructionCenter {...props} instructions={[announcement]} />);
+      fireEvent.click(screen.getByRole("button", { name: sent }));
+      const card = within(screen.getByRole("article"));
+
+      expect(card.getByText(active, { exact: true })).toBeVisible();
+      rerender(<InstructionCenter {...props} instructions={[{
+        ...announcement, recipientStates: { fang: { ...recipient, status: "acknowledged" } }
+      }]} />);
+      expect(card.getByText(confirmed, { exact: true })).toBeVisible();
+      expect(card.queryByText(active, { exact: true })).not.toBeInTheDocument();
+
+      rerender(<InstructionCenter {...props} instructions={[{
+        ...announcement, status: "completed", recipientStates: { fang: { ...recipient, status: "completed" } }
+      }]} />);
+      expect(card.getByText(completed, { exact: true })).toBeVisible();
+    }
+  );
+
   it("shows the author who confirmed and retains confirmation and completion times", () => {
     authState.profile = { ...employeeProfile, uid: "president" };
     const acknowledgedAt = Timestamp.fromDate(new Date("2026-09-15T10:00:00Z"));
@@ -504,6 +530,7 @@ describe("president instructions", () => {
     })]} users={[]} open onClose={vi.fn()} notify={vi.fn()} />);
 
     fireEvent.click(announcementToggle());
+    expect(within(screen.getByRole("article")).getByText("处理中", { exact: true })).toBeVisible();
     const progress = screen.getByRole("region", { name: "接收者确认情况" });
     expect(within(progress).getByText("已确认 2 / 3人")).toBeVisible();
     expect(within(progress).getByText("1人未确认")).toBeVisible();

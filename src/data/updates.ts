@@ -17,6 +17,136 @@ export interface UpdateEntry {
 // Record actual change times with an explicit time zone. See docs/update-history.md.
 export const updates: readonly UpdateEntry[] = [
   {
+    id: "2026-12-16-daily-todo",
+    updatedAt: "2026-12-16T09:47:18+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "今日のTo Doから完了した仕事を日報に反映",
+        areas: ["ホーム", "今日のTo Do", "日報"],
+        changes: ["スマホやPCで予定を1件ずつ追加し、チェックした項目だけを日報の業務メモと新規本文に反映します。提出済みの本文は変更しません。"],
+        benefits: ["日付を選んで、過去の予定と完了時刻を見返せます。"]
+      },
+      "zh-CN": {
+        title: "将今日待办中已完成的工作写入日报",
+        areas: ["首页", "今日待办", "日报"],
+        changes: ["可在手机或电脑上逐项添加待办。仅勾选的事项会写入日报的工作记录和新建日报的正文，已提交的正文不会改变。"],
+        benefits: ["选择日期即可回顾过去的待办事项和完成时间。"]
+      }
+    }
+  },
+  {
+    id: "2026-12-09-gmail-ai-daily-report-status",
+    updatedAt: "2026-12-09T10:10:52+09:00",
+    kind: "improvement",
+    content: {
+      ja: {
+        title: "Gmail日報の取り込み状況をAI別に表示",
+        areas: ["日報"],
+        changes: ["対象日のChatGPT・Muse・Claude Codeの日報に、取り込み済み・未取り込み・要確認などの状態を表示します。"],
+        benefits: ["日報を開いたまま、Gmailとの定期同期の結果を確認できます。"]
+      },
+      "zh-CN": {
+        title: "按 AI 显示 Gmail 日报的导入状态",
+        areas: ["日报"],
+        changes: ["分别显示所选日期的 ChatGPT、Muse 和 Claude Code 日报是否已导入、尚未导入或需要确认。"],
+        benefits: ["打开日报页面时，可查看 Gmail 定期同步的结果。"]
+      }
+    }
+  },
+  {
+    id: "2026-12-08-gmail-ai-daily-reports",
+    updatedAt: "2026-12-08T13:28:49+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "GmailのAI日報を本人の日報に取り込む",
+        areas: ["日報"],
+        changes: ["連携したGmailの送信済みから3種類の日報を定期的に読み取り、対象日の本人用の欄に表示します。"],
+        benefits: ["翌日以降に送った日報や追加分もまとめて確認でき、必要に応じて正式日報の本文に追加できます。"]
+      },
+      "zh-CN": {
+        title: "将 Gmail 中的 AI 日报导入本人日报",
+        areas: ["日报"],
+        changes: ["定期读取关联 Gmail 已发送邮件中的三种日报，并按报告日期显示在个人专用区域。"],
+        benefits: ["可统一查看次日或之后发送的日报及补充内容，并按需添加到正式日报正文。"]
+      }
+    }
+  },
+  {
+    id: "2026-12-08-announcement-shared-sender-confirmation",
+    updatedAt: "2026-12-08T12:06:06+09:00",
+    kind: "fix",
+    content: {
+      ja: {
+        title: "発信したお知らせに確認済みを表示",
+        areas: ["お知らせ", "発信したお知らせ"],
+        changes: ["受信者全員の内容確認が記録されると、発信したお知らせの一覧に「確認済み」と表示します。"],
+        benefits: ["発信者は一覧で、全員が内容を確認したことを確認できます。"]
+      },
+      "zh-CN": {
+        title: "已发布的通知显示确认状态",
+        areas: ["通知", "我发布的通知"],
+        changes: ["所有收件人的确认均已记录后，已发布的通知列表会显示「已确认」。"],
+        benefits: ["发布者可以在列表中查看所有收件人是否已确认内容。"]
+      }
+    }
+  },
+  {
+    id: "2026-12-01-record-daily-report-unsubmitted",
+    updatedAt: "2026-12-01T15:01:52+09:00",
+    kind: "feature",
+    content: {
+      ja: {
+        title: "業務メモがない日の日報を未提出として記録",
+        areas: [
+          "勤怠・打刻",
+          "記録",
+          "共有業務カレンダー"
+        ],
+        changes: [
+          "業務メモがなく日報を作成できなかった日は、勤怠・打刻の案内から未提出として記録できます。"
+        ],
+        benefits: [
+          "対象日・未提出理由・記録日時を日報の記録で確認できます。後で業務内容を確認できた場合、その日の日報を作成して提出できます。"
+        ]
+      },
+      "zh-CN": {
+        title: "记录因缺少工作记录而未提交的日报",
+        areas: [
+          "考勤与打卡",
+          "记录",
+          "共享工作日历"
+        ],
+        changes: [
+          "因没有工作记录而未能生成日报时，可从考勤与打卡页面记录为未提交。"
+        ],
+        benefits: [
+          "可在日报记录中查看日期、未提交原因和记录时间。之后确认工作内容时，仍可补交当日日报。"
+        ]
+      }
+    }
+  },
+  {
+    id: "2026-12-01-calendar-report-status",
+    updatedAt: "2026-12-01T10:38:44+09:00",
+    kind: "improvement",
+    content: {
+      ja: {
+        title: "日報の作成・提出状況をカレンダーで確認",
+        areas: ["共有業務カレンダー", "日報"],
+        changes: ["本人確認待ち、業務メモなし、下書きなし、AI作成中、作成エラー、提出済みを日付ごとに表示します。"],
+        benefits: ["未提出の日付から、その日の日報を開いて業務メモを確認したり、下書きを作ったりできます。"]
+      },
+      "zh-CN": {
+        title: "在共享工作日历中查看日报生成及提交状态",
+        areas: ["共享工作日历", "日报"],
+        changes: ["按日期显示待本人确认、无工作记录、无草稿、AI正在生成、生成失败及已提交状态。"],
+        benefits: ["可以从未提交的日期打开当日日报，查看工作记录或生成草稿。"]
+      }
+    }
+  },
+  {
     id: "2026-11-26-daily-report-pdf-detail",
     updatedAt: "2026-11-26T11:29:51+09:00",
     kind: "fix",
